@@ -950,6 +950,11 @@ extern token_t sysevent_token;
 extern char *sysevent_name;
 extern int syslog_level;
 extern char firewall_levelv6[20];
+/* WireGuard tunnel interface name */
+#define WIREGUARD_IF_NAME "wg0"
+extern char wireguard_enabled[4];
+extern char wireguard_port[16];
+extern char wireguard_local_ipv6[128];
 extern int isWanPingDisableV6;
 extern int isHttpBlockedV6;
 extern int isP2pBlockedV6;

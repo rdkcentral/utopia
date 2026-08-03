@@ -621,7 +621,12 @@ void do_ipv6_filter_table(FILE *fp){
    fprintf(fp, "-A mtadosattack -j DROP\n");
 #endif
 
-   do_block_ports(fp);	
+   do_block_ports(fp);
+   /* WireGuard IPv6 handshake: appended after do_block_ports() so its UDP
+    * service protections (1900, 2601, ...) still take precedence. */
+   if (wireguard_enabled[0] == '1') {
+      fprintf(fp, "-A INPUT -i %s -p udp --dport %s -j ACCEPT\n", wan6_ifname, wireguard_port);
+   }
    fprintf(fp, ":%s - [0:0]\n", "LOG_SSH_DROP");
    fprintf(fp, ":%s - [0:0]\n", "SSH_FILTER");
    if(bEthWANEnable)
@@ -1250,6 +1255,11 @@ v6GPFirewallRuleNext:
       fprintf(fp, "-A INPUT -i bropen6g -j ACCEPT \n");
       fprintf(fp, "-A INPUT -i brsecure6g -j ACCEPT \n");
 #endif
+      // WireGuard tunnel peers may reach gateway services over IPv6 (e.g. DNS),
+      // mirroring the IPv4 INPUT allow.
+      if (wireguard_enabled[0] == '1') {
+         fprintf(fp, "-A INPUT -i %s -j ACCEPT \n", WIREGUARD_IF_NAME);
+      }
       // Logging and rejecting politely (rate limiting anyway)
       fprintf(fp, "-A INPUT -j LOG_INPUT_DROP \n");
 
@@ -1417,6 +1427,14 @@ v6GPFirewallRuleNext:
          // Block unicast LAN to WAN traffic from being sent from this bridge if the source address is not within this bridge's allocated prefix
          fprintf(fp, "-A FORWARD -i %s -o %s -m pkttype --pkt-type unicast ! -s %s -j LOG_FORWARD_DROP\n", lan_ifname, wan6_ifname, lan_prefix);
       }
+
+   /* WireGuard tunnel forwarding is appended after the routing-header, invalid
+    * address and anti-spoofing checks above so it cannot bypass them. */
+   if (wireguard_enabled[0] == '1') {
+      fprintf(fp, "-A FORWARD -i %s -j ACCEPT\n", WIREGUARD_IF_NAME);
+      fprintf(fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", lan_ifname, WIREGUARD_IF_NAME);
+      fprintf(fp, "-A FORWARD -o %s -m state --state ESTABLISHED,RELATED -j ACCEPT\n", WIREGUARD_IF_NAME);
+   }
 
 #if defined(_COSA_BCM_ARM_) && (defined(_CBR_PRODUCT_REQ_) || defined(_XB6_PRODUCT_REQ_)) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_XER5_PRODUCT_REQ_) && !defined(_XER2_PRODUCT_REQ_)
       if (isNatReady)
@@ -2390,6 +2408,11 @@ void do_ipv6_nat_table(FILE* fp)
    if(isDmzEnabled) {
 	   int rc;
        char ipv6host[64] = {'\0'};
+
+       /* Keep WireGuard handshakes addressed to the gateway out of the DMZ DNAT below. */
+       if (wireguard_enabled[0] == '1') {
+          fprintf(fp, "-I PREROUTING 1 -i %s -p udp --dport %s -j ACCEPT\n", wan6_ifname, wireguard_port);
+       }
 	   
        if (!syscfg_get(NULL, "dmz_dst_ip_addrv6", ipv6host, sizeof(ipv6host))) {
 			rc = IsValidIPv6Addr(ipv6host);
@@ -2424,6 +2447,12 @@ void do_ipv6_nat_table(FILE* fp)
 #endif
    fprintf(fp, "-A POSTROUTING -o %s -j MASQUERADE\n", current_wan_ifname);
 #endif
+
+   /* WireGuard: NAT tunnel traffic to WAN so full-tunnel clients reach internet */
+   if (wireguard_enabled[0] == '1' && wireguard_local_ipv6[0] != '\0') {
+       fprintf(fp, "-I POSTROUTING -o %s -s %s/64 -j MASQUERADE\n",
+               wan6_ifname, wireguard_local_ipv6);
+   }
 
    FIREWALL_DEBUG("Exiting do_ipv6_nat_table \n");
 }

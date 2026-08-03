@@ -644,8 +644,9 @@ static char transparent_cache_state[10]; // state of the transparent http cache
 static char byoi_bridge_mode[10]; // whether or not byoi is in bridge mode
 static char cmdiag_enabled[20];   // If eCM diagnostic Interface Enabled
 static char firewall_level[20];   // None, Low, Medium, High, or Custom
-static char wireguard_enabled[4]; // Wireguard configuration
-static char wireguard_port[8];
+char wireguard_enabled[4]; // Wireguard configuration
+char wireguard_port[16];
+char wireguard_local_ipv6[128];
 static char natip4[20];
 static char captivePortalEnabled[50]; //to ccheck captive portal is enabled or not
 
@@ -3160,9 +3161,22 @@ static int prepare_globals_from_configuration(void)
    }
    wireguard_port[0] = '\0';
    rc = syscfg_get(NULL, "Wireguard_Port", wireguard_port, sizeof(wireguard_port));
-   if (0 != rc || '\0' == wireguard_port[0]) {
+   /* Port is embedded into iptables-restore input. syscfg_get() truncates
+    * silently, so reject anything longer than a 5-digit port before validating,
+    * then emit the canonical decimal form. Invalid values fall back to default. */
+   if (0 != rc || '\0' == wireguard_port[0] ||
+       strlen(wireguard_port) > 5 ||
+       strspn(wireguard_port, "0123456789") != strlen(wireguard_port) ||
+       0 != validate_port(wireguard_port)) {
        snprintf(wireguard_port, sizeof(wireguard_port), "53280");
-   } 
+   } else {
+       snprintf(wireguard_port, sizeof(wireguard_port), "%d", atoi(wireguard_port));
+   }
+   wireguard_local_ipv6[0] = '\0';
+   syscfg_get(NULL, "wireguard_local_ipv6", wireguard_local_ipv6, sizeof(wireguard_local_ipv6));
+   if ('\0' != wireguard_local_ipv6[0] && !IsValidIPv6Addr(wireguard_local_ipv6)) {
+       wireguard_local_ipv6[0] = '\0';
+   }
    
    /* Get DSCP value for gre */
    if(bus_handle != NULL){
@@ -7137,6 +7151,15 @@ static int do_wan2self_ports(FILE *mangle_fp, FILE *nat_fp, FILE *filter_fp)
 {
 
         // FIREWALL_DEBUG("Entering do_wan2self_ports\n");    
+
+   /*
+    * With DMZ enabled, the WireGuard handshake addressed to the gateway must not be
+    * DNATed to the DMZ host. Insert at the head of the DMZ chain, like the gateway
+    * services below.
+    */
+   if (isDmzEnabled && wireguard_enabled[0] == '1') {
+      fprintf(nat_fp, "-I prerouting_fromwan_todmz 1 -p udp -m udp --dport %s -j ACCEPT\n", wireguard_port);
+   }
    // since connection tracking is turned of if current_wan_ipaddr = 0.0.0.0
    // we need to explicitly allow dns
    if (!isWanReady) {
@@ -12615,11 +12638,13 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #endif
 
    if(wireguard_enabled[0] == '1') {
-          fprintf(filter_fp, "-A FORWARD -o wg0 -j ACCEPT\n");
-          fprintf(filter_fp, "-A FORWARD -i wg0 -j ACCEPT\n");
-          fprintf(filter_fp, "-A INPUT -i wg0 -j ACCEPT\n");
-          fprintf(filter_fp, "-A OUTPUT -o wg0 -j ACCEPT\n");
-          fprintf(filter_fp, "-A INPUT -i erouter0 -p udp --dport %s -j ACCEPT\n",wireguard_port);
+          /* Tunnel peers may forward out. NEW connections toward the tunnel are
+           * only allowed from trusted LAN ingress; WAN-side traffic toward wg0
+           * is limited to replies. */
+          fprintf(filter_fp, "-A FORWARD -i %s -j ACCEPT\n", WIREGUARD_IF_NAME);
+          fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", lan_ifname, WIREGUARD_IF_NAME);
+          fprintf(filter_fp, "-A FORWARD -o %s -m state --state ESTABLISHED,RELATED -j ACCEPT\n", WIREGUARD_IF_NAME);
+          fprintf(filter_fp, "-A OUTPUT -o %s -j ACCEPT\n", WIREGUARD_IF_NAME);
    }
 
    fprintf(filter_fp, ":%s - [0:0]\n", "lan2wan");
@@ -12917,6 +12942,13 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(filter_fp, "-A INPUT -p udp ! -i lo --dport 55010 -j DROP\n");
 #endif
 
+   /* WireGuard handshake allowance is placed after the mandatory service filters
+    * above (NTP, TCP 6969, UDP 55010, ...) so those protections still apply to a
+    * handshake port that collides with a protected port. */
+   if(wireguard_enabled[0] == '1') {
+          fprintf(filter_fp, "-A INPUT -i %s -p udp --dport %s -j ACCEPT\n", current_wan_ifname, wireguard_port);
+   }
+
 #if !defined(_HUB4_PRODUCT_REQ_)
 #if defined (_RDKB_GLOBAL_PRODUCT_REQ_)
    if( 0 != strncmp( devicePartnerId, "sky-", 4 ) )
@@ -13136,6 +13168,12 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    // need br0 to br0 for virtual services)
    fprintf(filter_fp, "-A FORWARD -i %s -o %s -j ACCEPT\n", lan_ifname, lan_ifname);
    prepare_multinet_filter_forward(filter_fp);
+   /* WireGuard tunnel INPUT allowance is appended after prepare_multinet_filter_forward(),
+    * which emits do_block_ports() (non-LAN drops for UDP 1900, TCP/UDP 2601, TCP 49152-49153,
+    * TCP/UDP 9869, TCP 21515), so tunnel peers are subject to those restrictions. */
+   if(wireguard_enabled[0] == '1') {
+          fprintf(filter_fp, "-A INPUT -i %s -j ACCEPT\n", WIREGUARD_IF_NAME);
+   }
    fprintf(filter_fp, "-A FORWARD -j xlog_drop_wan2lan\n");
 
 #if !defined(_COSA_BCM_ARM_) && !defined(_PLATFORM_TURRIS_) && !defined(_PLATFORM_BANANAPI_R4_)
