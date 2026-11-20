@@ -27,7 +27,15 @@ getWanInterfaceName()
   sysevent_ret=`echo $?`
   #TCXB7-5773 - checking sysevent returns any value other than interface name by return status
   if [ -z "$interface_name" ] || [ $sysevent_ret -ne 0 ];then
-      interface_name="erouter0"
+      # rdkb_multiwan is set in device.properties when DISTRO_FEATURES has rdkb_multiwan
+      if [ "$rdkb_multiwan" = "true" ]; then
+          interface_name=`syscfg get wan_ifname`
+          if [ -z "$interface_name" ]; then
+              interface_name="erouter0"
+          fi
+      else
+          interface_name="erouter0"
+      fi
   fi
   echo "$interface_name"
 }

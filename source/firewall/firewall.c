@@ -2392,7 +2392,11 @@ static int prepare_globals_from_configuration(void)
 #endif
    getPartnerId ( devicePartnerId ) ;
    isComcastImage = bIsComcastImage();
+#if defined(FEATURE_RDKB_MULTIWAN)
+   syscfg_get( NULL, "wan_ifname", default_wan_ifname, sizeof(default_wan_ifname));
+#else
    sysevent_get(sysevent_fd, sysevent_token, "wan_ifname", default_wan_ifname, sizeof(default_wan_ifname));
+#endif
    sysevent_get(sysevent_fd, sysevent_token, "current_wan_ifname", current_wan_ifname, sizeof(current_wan_ifname));
 #ifdef FEATURE_RDKB_CONFIGURABLE_WAN_INTERFACE
     if ('\0' == current_wan_ifname[0]) {
@@ -5564,8 +5568,18 @@ static int do_wan_nat_lan_clients(FILE *fp)
   fprintf(fp, "-A postrouting_towan -s %s -j RETURN\n", current_wan_ipaddr); 
 #endif 
 #if defined(_ENABLE_EPON_SUPPORT_)
-  if (isBridgeMode) {// Dont NAT network devices that are part of erouter0    
+#if defined(FEATURE_RDKB_MULTIWAN)
+  if (isBridgeMode)
+  {
+    // Dont NAT network devices that are part of current WAN bridge
+    char path[256];
+    snprintf(path, sizeof(path), "/sys/devices/virtual/net/%s/brif", current_wan_ifname);
+
+    DIR * dirp = opendir(path);
+#else
+  if (isBridgeMode) {// Dont NAT network devices that are part of erouter0
     DIR * dirp = opendir("/sys/devices/virtual/net/erouter0/brif");
+#endif
     if (dirp) {
       struct dirent * dp = NULL;
       while ((dp = readdir(dirp)) != NULL) {
@@ -14638,7 +14652,11 @@ static int prepare_disabled_ipv4_firewall(FILE *raw_fp, FILE *mangle_fp, FILE *n
 #if defined(_CBR_PRODUCT_REQ_)
    else {
      	   //TCCBR-2674 - Technicolor CBR Telnet port exposed to Public internet
+#if defined(FEATURE_RDKB_MULTIWAN)
+	   fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 23 -j DROP\n", current_wan_ifname);
+#else
 	   fprintf(filter_fp, "-A INPUT -i erouter0 -p tcp -m tcp --dport 23 -j DROP\n" );
+#endif
 	 }
 #endif
 
