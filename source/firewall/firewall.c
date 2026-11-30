@@ -12617,6 +12617,8 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    syscfg_get(NULL, "EnableTR69Binary", tr69_enabled, sizeof(tr69_enabled));
    if (!isComcastImage &&((tr69_enabled[0] == '\0') || (strcasecmp(tr69_enabled, "true") == 0))) {
        fprintf(filter_fp, "-A INPUT -i %s -p tcp -m tcp --dport 7547 -j ACCEPT\n",get_current_wan_ifname());
+       /* Allow TR069 (port 7547) on active WAN interface; block it on all other interfaces. */
+       fprintf(filter_fp, "-A INPUT ! -i %s -p tcp -m tcp --dport 7547 -j DROP\n",get_current_wan_ifname());
    }
 #ifdef CONFIG_CISCO_FEATURE_CISCOCONNECT
    fprintf(filter_fp, ":%s - [0:0]\n", "pp_disabled");
