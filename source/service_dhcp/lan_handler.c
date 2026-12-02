@@ -61,6 +61,13 @@ extern token_t g_tSysevent_token;
 extern int executeCmd(char *);
 extern FILE* g_fArmConsoleLog; //Global file pointer declaration
 
+static void restartWebuiOnLanIpv6AddrChange(const char *pIfName, const char *pPreviousIP, const char *pIpAddress)
+{
+    fprintf(g_fArmConsoleLog, "%s: %s IPv6 changed to %s, requesting WebUI restart\n", __FUNCTION__, pIfName, pIpAddress);
+    if (sysevent_set(g_iSyseventfd, g_tSysevent_token, "webui-restart", "lan-ipv6", 0) != 0)
+        fprintf(g_fArmConsoleLog, "%s: Failed to request WebUI restart\n", __FUNCTION__);
+}
+
 void get_dateanduptime(char *buffer, int *uptime)
 {
     struct 	timeval  tv;
@@ -959,8 +966,10 @@ void lan_restart()
                  "-6 %s/64 dev %s valid_lft forever preferred_lft forever", 
                  l_cLan_IpAddrv6, l_cLanIfName);
 
-        addr_add(l_cSysevent_Cmd);
-	
+        if (addr_add(l_cSysevent_Cmd) == 0 &&
+            strncmp(l_cLan_IpAddrv6_prev, l_cLan_IpAddrv6, sizeof(l_cLan_IpAddrv6)) != 0 &&
+            l_cLan_IpAddrv6[0] != '\0')
+            restartWebuiOnLanIpv6AddrChange(l_cLanIfName, l_cLan_IpAddrv6_prev, l_cLan_IpAddrv6);
     }
 	sysevent_set(g_iSyseventfd, g_tSysevent_token, "lan_restarted", "true", 0);
 }
