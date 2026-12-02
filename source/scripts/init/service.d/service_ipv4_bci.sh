@@ -326,6 +326,11 @@ teardown_instance () {
         async=$(sysevent get ${SERVICE_NAME}_${1}-l2async)
         sysevent rm_async $async
         remove_config $1
+        BRIDGE_MODE=$(sysevent get bridge_mode)
+        LAN_IFNAME=$(sysevent get ${SERVICE_NAME}_${1}-ifname)
+        if [ "$LAN_IFNAME" = "brlan0" ] && [ -n "$BRIDGE_MODE" ] && [ "$BRIDGE_MODE" -gt 0 ]; then
+            remove_tsip_config
+        fi
         sysevent set ${SERVICE_NAME}_${1}-l2async
         sysevent set ${SERVICE_NAME}_${1}-lower
         
