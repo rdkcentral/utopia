@@ -107,6 +107,7 @@ static const char* const service_routed_component_id = "ccsp.routed";
 #define ZEBRA_PID_FILE  "/var/zebra.pid"
 #define RIPD_PID_FILE   "/var/ripd.pid"
 #define ZEBRA_CONF_FILE "/var/zebra.conf"
+#define MAX_DNSSL_STR_LEN 3825
 
 #if defined (_BWG_PRODUCT_REQ_)
 #define RIPD_CONF_FILE  "/var/ripd.conf"
@@ -1794,6 +1795,55 @@ STATIC int gen_zebra_conf(int sefd, token_t setok)
                     fprintf(fp, "   ipv6 nd dnssl %s %s\n", tok, dnssl_lft);
                 }
 
+                char dnssl_enable[16];
+                memset(dnssl_enable,0,sizeof(dnssl_enable));
+                sysevent_get(sefd, setok, "dns-search-list", dnssl_enable, sizeof(dnssl_enable));
+                if (strncmp(dnssl_enable, "true", sizeof(dnssl_enable)) == 0)
+                {
+                    FILE *fp1 = NULL;
+                    fp1 = fopen("/tmp/dnssearchlist.txt","r"); /*comma separated list-"test1.ip,test2.net,test3.com" */
+                    if(fp1 != NULL)
+                      {
+                         char *list = NULL;
+                         char dom_name[258]="";
+                         list = (char *) malloc(sizeof(char) * MAX_DNSSL_STR_LEN);
+                         if(list != NULL)
+                         {
+                            fgets(list, (sizeof(char)*MAX_DNSSL_STR_LEN),fp1);
+                            char *tok = NULL;
+                            char *last = NULL;
+                            char*tmp = NULL;
+                            tmp = list;
+                            char *savetmp = NULL;
+                            int len = 0;
+                            tok =strtok_r(tmp,",",&savetmp);
+                            while(tok != NULL)
+                            {
+                                len = strlen(tok);
+                                last = tok;
+                                tok =strtok_r(NULL,",",&savetmp);
+                                if(tok == NULL)
+                                {
+                                   sscanf(last,"%s",dom_name);
+                                   fprintf(fp,"   ipv6 nd dnssl %.*s infinite \n",len,dom_name);
+                                   break;
+                                }
+                                fprintf(fp,"   ipv6 nd dnssl %.*s infinite \n",len,last);
+                             }
+                           free(list);
+                           }
+                           else
+                           {
+                                fprintf(stderr, "Failed to allocate memory\n");
+                           }
+                        fclose(fp1);
+                        v_secure_system("/bin/bash /etc/utopia/service.d/resolve_conf_update.sh");
+                      }
+                      else
+                      {
+                         fprintf(stderr,"Utopia %s: failed to open dnssearchlist \n",__FUNCTION__);
+                      }
+                }
 
 		}
 	}
