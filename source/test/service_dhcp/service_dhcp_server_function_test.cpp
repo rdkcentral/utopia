@@ -18,6 +18,8 @@
 
 #include "service_dhcp_mock.h"
 
+extern "C" int isValidExtraPoolLeaseTime(const char *leaseTime);
+
 class ServiceDhcpServerFunctionTest : public ::testing::Test
 {
 protected:
@@ -74,6 +76,9 @@ TEST_F(ServiceDhcpServerFunctionTest, isValidSubnetMask)
 
     strncpy(buffer, "255.0.0.0", sizeof(buffer));
     EXPECT_EQ(isValidSubnetMask(buffer), 1);
+
+    strncpy(buffer, "255.0.255.0", sizeof(buffer));
+    EXPECT_EQ(isValidSubnetMask(buffer), 0);
 }
 
 TEST_F(ServiceDhcpServerFunctionTest, isValidLANIP)
@@ -361,19 +366,39 @@ TEST_F(ServiceDhcpServerFunctionTest, prepare_dhcp_conf_static_hosts_FAIL)
     prepare_dhcp_conf_static_hosts();
 }
 
+TEST_F(ServiceDhcpServerFunctionTest, ExtraPoolLeaseTime_AcceptsSupportedValues)
+{
+    EXPECT_EQ(1, isValidExtraPoolLeaseTime("infinite"));
+    EXPECT_EQ(1, isValidExtraPoolLeaseTime("24h"));
+    EXPECT_EQ(1, isValidExtraPoolLeaseTime("3600"));
+}
+
+TEST_F(ServiceDhcpServerFunctionTest, ExtraPoolLeaseTime_RejectsInvalidValues)
+{
+    EXPECT_EQ(0, isValidExtraPoolLeaseTime(nullptr));
+    EXPECT_EQ(0, isValidExtraPoolLeaseTime(""));
+    EXPECT_EQ(0, isValidExtraPoolLeaseTime("infinitex"));
+    EXPECT_EQ(0, isValidExtraPoolLeaseTime("12x"));
+    EXPECT_EQ(0, isValidExtraPoolLeaseTime("24h\n"));
+}
 
 TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 {
     FILE *local_dhcpconf_file = tmpfile();
+    ASSERT_NE(local_dhcpconf_file, nullptr);
     char prefix[] = "lan0";
     unsigned char bDhcpNs_Enabled = 1;
-    char pWan_Dhcp_Dns[] = "wan0";
+    char pWan_Dhcp_Dns[] = "8.8.8.8,1.1.1.1";
 
     char mockPools[] = "1\n";
     char mockVal[] = "TRUE";
     char mockInst[] = "1";
     char mockStatus[] = "up";
-    char mockIPAddr[] = "1.1.1.1";
+    char mockStartAddr[] = "192.168.1.10";
+    char mockEndAddr[] = "192.168.1.20";
+    char mockSubnet[] = "255.255.255.0";
+    char mockLeaseTime[] = "24h";
+    char mockIfName[] = "eth1";
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("dhcp_server_current_pools"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
@@ -425,7 +450,7 @@ TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("dhcp_server_1_startaddr"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
-              testing::SetArrayArgument<3>(mockIPAddr, mockIPAddr + strlen(mockIPAddr) + 1),
+              testing::SetArrayArgument<3>(mockStartAddr, mockStartAddr + strlen(mockStartAddr) + 1),
               Return(0)
     ));
 
@@ -437,7 +462,7 @@ TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("dhcp_server_1_endaddr"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
-              testing::SetArrayArgument<3>(mockIPAddr, mockIPAddr + strlen(mockIPAddr) + 1),
+              testing::SetArrayArgument<3>(mockEndAddr, mockEndAddr + strlen(mockEndAddr) + 1),
               Return(0)
     ));
 
@@ -449,7 +474,7 @@ TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("dhcp_server_1_subnet"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
-              testing::SetArrayArgument<3>(mockIPAddr, mockIPAddr + strlen(mockIPAddr) + 1),
+              testing::SetArrayArgument<3>(mockSubnet, mockSubnet + strlen(mockSubnet) + 1),
               Return(0)
     ));
 
@@ -461,7 +486,7 @@ TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("dhcp_server_1_leasetime"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
-              testing::SetArrayArgument<3>(mockInst, mockInst + strlen(mockInst) + 1),
+              testing::SetArrayArgument<3>(mockLeaseTime, mockLeaseTime + strlen(mockLeaseTime) + 1),
               Return(0)
     ));
 
@@ -473,11 +498,20 @@ TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_Success)
 
     EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("ipv4_1-ifname"), _, _)).Times(1)
     .WillOnce(testing::DoAll(
-              testing::SetArrayArgument<3>(prefix, prefix+ strlen(prefix) + 1),
+              testing::SetArrayArgument<3>(mockIfName, mockIfName + strlen(mockIfName) + 1),
               Return(0)
     ));
 
     do_extra_pools(local_dhcpconf_file, prefix, bDhcpNs_Enabled, pWan_Dhcp_Dns);
+
+    char generatedConfig[256] = {};
+    ASSERT_EQ(fflush(local_dhcpconf_file), 0);
+    rewind(local_dhcpconf_file);
+    ASSERT_GT(fread(generatedConfig, 1, sizeof(generatedConfig) - 1, local_dhcpconf_file), 0);
+    EXPECT_THAT(generatedConfig, HasSubstr("lan0interface=eth1\n"));
+    EXPECT_THAT(generatedConfig, HasSubstr("lan0dhcp-range=set:1,192.168.1.10,192.168.1.20,255.255.255.0,24h\n"));
+    EXPECT_THAT(generatedConfig, HasSubstr("lan0dhcp-option=eth1,6,8.8.8.8,1.1.1.1\n"));
+    fclose(local_dhcpconf_file);
 }
 
 TEST_F(ServiceDhcpServerFunctionTest, DoExtraPools_CASE_1)

@@ -35,6 +35,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -52,6 +53,24 @@
 #include "errno.h"
 #include "ccsp_psm_helper.h"
 #define CCSP_SUBSYS "eRT."
+
+int IsValidInterfaceName(const char *if_name, size_t length)
+{
+    size_t index;
+
+    if (length == 0 || length >= IFNAMSIZ)
+        return 0;
+
+    for (index = 0; index < length; index++) {
+        if (!isalnum((unsigned char)if_name[index]) &&
+            if_name[index] != '.' && if_name[index] != '-' &&
+            if_name[index] != '_' && if_name[index] != '+' &&
+            if_name[index] != ':') {
+            return 0;
+        }
+    }
+    return 1;
+}
 
 int vsystem(const char *fmt, ...)
 {

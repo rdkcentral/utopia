@@ -962,27 +962,6 @@ int IsValidIPv6Addr(char* ip_addr_string)
 	return 1;
 }
 
-int IsValidInterfaceName(const char *if_name, size_t length)
-{
-   size_t index;
-
-   if (length == 0 || length >= IFNAMSIZ)
-      return 0;
-
-   for (index = 0; index < length; index++)
-   {
-      if (!isalnum((unsigned char)if_name[index]) &&
-         if_name[index] != '.' && if_name[index] != '-' &&
-         if_name[index] != '_' && if_name[index] != '+' &&
-         if_name[index] != ':')
-      {
-         return 0;
-      }
-   }
-   return 1;
-}
-
-
 #ifdef FEATURE_464XLAT
 void do_xlat_rule(FILE *nat_fp)
 {
