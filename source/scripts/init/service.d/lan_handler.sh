@@ -361,7 +361,9 @@ case "$1" in
    ipv4-resync)
         LAN_INST=`sysevent get primary_lan_l3net`
         if [ x"$2" = x"$LAN_INST" ]; then
-            eval "`psmcli get -e LAN_IP ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP LAN_SUB ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET`"
+            #utopia-develop_High_010
+            LAN_IP=`psmcli get ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP`
+            LAN_SUB=`psmcli get ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET`
             AP_ADDR="`ap_addr $LAN_IP $LAN_SUB`"
             psmcli set dmsb.atom.l3net.${LAN_INST}.$IPV4_NV_IP $AP_ADDR dmsb.atom.l3net.${LAN_INST}.$IPV4_NV_SUBNET $LAN_SUB
             dmcli eRT setv Device.WiFi.Radio.1.X_CISCO_COM_ApplySetting bool 'true' 'true'
@@ -377,6 +379,14 @@ case "$1" in
    ;;
 
    pnm-status | bring-lan)
+	is_positive_integer()
+	{
+	    case "$1" in
+	        ''|*[!0-9]*) return 1 ;;
+	        *) [ "$1" -ge 1 ] && [ "$1" -le 65535 ] ;;
+	    esac
+	}
+
 	if [ -e "/usr/bin/print_uptime" ]; then
             /usr/bin/print_uptime "Lan_init_start"
     fi
@@ -385,8 +395,11 @@ case "$1" in
 	    /usr/bin/onboarding_log "Lan_init_start:$uptime"
 	fi
    	if [ x = x"`sysevent get lan_handler_async`" ]; then
-        eval `psmcli get -e INST dmsb.MultiLAN.PrimaryLAN_l3net L2INST dmsb.MultiLAN.PrimaryLAN_l2net BRPORT dmsb.MultiLAN.PrimaryLAN_brport HSINST dmsb.MultiLAN.HomeSecurity_l3net`
-	if [ -z "$INST" ]
+        INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l3net`
+        L2INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l2net`
+        BRPORT=`psmcli get dmsb.MultiLAN.PrimaryLAN_brport`
+        HSINST=`psmcli get dmsb.MultiLAN.HomeSecurity_l3net`
+	if ! is_positive_integer "$INST"
 	    then
 		echo_t "THE INSTANT=$INST"
 		echo_t "THE INSTANT=$INST"
@@ -398,7 +411,7 @@ case "$1" in
 				INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l3net`
 				echo_t "THE INSTANCE=$INST"
 				sleep 1
-				if [ x != x$INST ]; then
+				if is_positive_integer "$INST"; then
 					echo_t "BREAK THE INSTANCE=$INST"
 		   			break
 				fi
@@ -409,23 +422,27 @@ case "$1" in
 			echo_t "RDKB_SYSTEM_BOOT_UP_LOG : INST returned null, retrying"
 			INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l3net`
 		fi
+		is_positive_integer "$INST" || INST=""
 
 	fi
-	if [ -z "$L2INST" ]
+	if ! is_positive_integer "$L2INST"
 	    then
 		echo_t "RDKB_SYSTEM_BOOT_UP_LOG : L2INST returned null, retrying"
 		L2INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l2net`
 	fi
-	if [ -z "$BRPORT" ]
+	is_positive_integer "$L2INST" || L2INST=""
+	if ! is_positive_integer "$BRPORT"
 	    then
 		echo_t "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT returned null, retrying"
 		BRPORT=`psmcli get dmsb.MultiLAN.PrimaryLAN_brport`
 	fi
-	if [ -z "$HSINST" ]
+	is_positive_integer "$BRPORT" || BRPORT=""
+	if ! is_positive_integer "$HSINST"
 	    then
 		echo_t "RDKB_SYSTEM_BOOT_UP_LOG : HSINST returned null, retrying"
 		HSINST=`psmcli get dmsb.MultiLAN.HomeSecurity_l3net`
 	fi
+	is_positive_integer "$HSINST" || HSINST=""
    	if [ x != x$INST ]; then
 		echo_t "SO FAR SO GOOD ALL IS WELL SENDING L3 NET EVENT"
 
@@ -520,7 +537,8 @@ case "$1" in
         syscfg_lanip=`syscfg get lan_ipaddr`
         syscfg_lansub=`syscfg get lan_netmask`
         LAN_INST=`sysevent get primary_lan_l3net`
-        eval "`psmcli get -e LAN_IP ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP LAN_SUB ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET`"
+        LAN_IP=`psmcli get ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP`
+        LAN_SUB=`psmcli get ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET`
 
         if [ x$syscfg_lanip != x$LAN_IP -o x$syscfg_lansub != x$LAN_SUB ]; then
             psmcli set ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP $syscfg_lanip ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET $syscfg_lansub

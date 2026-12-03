@@ -20,8 +20,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+//utopia-develop_High_007
+#include <ctype.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -673,16 +676,131 @@ void prepare_whitelist_urls(FILE *fp_local_dhcp_conf)
 	}		
 }
 
+STATIC int isValidExtraPoolLeaseTime(const char *leaseTime)
+{
+	size_t i;
+	size_t len;
+	char suffix;
+
+	if ((leaseTime == NULL) || ('\0' == leaseTime[0]))
+		return 0;
+	if (0 == strcmp(leaseTime, "infinite"))
+		return 1;
+
+	len = strlen(leaseTime);
+	suffix = leaseTime[len - 1];
+	if (suffix == 's' || suffix == 'm' || suffix == 'h' ||
+	    suffix == 'd' || suffix == 'w')
+		len--;
+
+	if (len == 0)
+		return 0;
+
+	for (i = 0; i < len; i++)
+		if (!isdigit((unsigned char)leaseTime[i]))
+			return 0;
+	return 1;
+}
+
+STATIC char *normalizeExtraPoolDnsList(const char *dnsList)
+{
+	char *l_cCopy, *l_cNormalized;
+	size_t i, j, len;
+	int needsSeparator = 0;
+	int leadingComma = 0;
+
+	if ((dnsList == NULL) || ('\0' == dnsList[0]) || (strpbrk(dnsList, "\r\n") != NULL))
+		return NULL;
+	l_cCopy = strdup(dnsList);
+	if (l_cCopy == NULL)
+		return NULL;
+
+	len = strlen(l_cCopy);
+	l_cNormalized = calloc(len + 1, sizeof(char));
+	if (l_cNormalized == NULL)
+	{
+		free(l_cCopy);
+		return NULL;
+	}
+
+	for (i = 0, j = 0; i < len; i++)
+	{
+		if (isspace((unsigned char)l_cCopy[i]))
+		{
+			needsSeparator = (j > 0) && (l_cNormalized[j - 1] != ',');
+			continue;
+		}
+
+		if (l_cCopy[i] == ',')
+		{
+			if (j == 0)
+			{
+				if (leadingComma)
+					goto invalid;
+				leadingComma = 1;
+				continue;
+			}
+			if (l_cNormalized[j - 1] == ',')
+				goto invalid;
+			l_cNormalized[j++] = ',';
+			needsSeparator = 0;
+			continue;
+		}
+
+		if (needsSeparator)
+		{
+			l_cNormalized[j++] = ',';
+			needsSeparator = 0;
+		}
+		l_cNormalized[j++] = l_cCopy[i];
+	}
+
+	if ((j == 0) || (l_cNormalized[j - 1] == ','))
+		goto invalid;
+	free(l_cCopy);
+	return l_cNormalized;
+
+invalid:
+	free(l_cCopy);
+	free(l_cNormalized);
+	return NULL;
+}
+
+STATIC int isValidExtraPoolDnsList(const char *dnsList)
+{
+	char *l_cNormalized = normalizeExtraPoolDnsList(dnsList);
+	char *l_cToken;
+	int l_iValid = 0;
+
+	if (l_cNormalized == NULL)
+		return 0;
+
+	l_iValid = 1;
+	l_cToken = l_cNormalized;
+	while (l_cToken != NULL)
+	{
+		char *l_cComma = strchr(l_cToken, ',');
+		if (l_cComma != NULL)
+			*l_cComma = '\0';
+		if (!l_iValid || ('\0' == l_cToken[0]) || (1 != IsValidIPv4Addr(l_cToken)))
+			l_iValid = 0;
+		l_cToken = (l_iValid && l_cComma != NULL) ? l_cComma + 1 : NULL;
+	}
+	free(l_cNormalized);
+	return l_iValid;
+}
+
 void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhcpNs_Enabled, char *pWan_Dhcp_Dns)
 {
 	char l_cDhcpEnabled[8] = {0}, l_cSysevent_Cmd[32] = {0};
 	char l_cIpv4Inst[8] = {0}, l_cIpv4InstStatus[8] = {0};
 	char l_cDhcp_Start_Addr[16] = {0}, l_cDhcp_End_Addr[16] = {0};
-	char l_cLan_Subnet[16] = {0}, l_cDhcp_Lease_Time[8] = {0}, l_cIfName[8] = {0};
+	char l_cLan_Subnet[16] = {0}, l_cDhcp_Lease_Time[9] = {0}, l_cIfName[IFNAMSIZ] = {0};
 	char l_cPools[8] = {0};
 	char *l_cToken = NULL;	
 	int l_iPool, l_iIpv4Inst;
 	errno_t safec_rc = -1;
+	struct in_addr subnet_addr;
     
 	sysevent_get(g_iSyseventfd, g_tSysevent_token, 
 				 "dhcp_server_current_pools", l_cPools, sizeof(l_cPools));
@@ -755,7 +873,14 @@ void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhc
 								 l_cSysevent_Cmd, l_cIfName, sizeof(l_cIfName));
 
 					//TODO prefix is not considered for first drop
-                                        if ((0 != l_cDhcp_Start_Addr[0]) && (0 != l_cDhcp_End_Addr[0]))
+					if ((0 != l_cDhcp_Start_Addr[0]) &&
+					    (0 != l_cDhcp_End_Addr[0]) &&
+					    (1 == IsValidIPv4Addr(l_cDhcp_Start_Addr)) &&
+					    (1 == IsValidIPv4Addr(l_cDhcp_End_Addr)) &&
+					    (1 == inet_pton(AF_INET, l_cLan_Subnet, &subnet_addr)) &&
+					    (1 == isValidSubnetMask(l_cLan_Subnet)) &&
+					    (1 == isValidExtraPoolLeaseTime(l_cDhcp_Lease_Time)) &&
+					    (1 == IsValidInterfaceName(l_cIfName, strlen(l_cIfName))))
 					{
 						fprintf(local_dhcpconf_file, "%sinterface=%s\n", prefix, l_cIfName);
 						fprintf(local_dhcpconf_file, "%sdhcp-range=set:%d,%s,%s,%s,%s\n", prefix, l_iPool,
@@ -768,11 +893,17 @@ void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhc
 						// Needs to configure dhcp option for corresponding interface wan dns servers
 						if( ( bDhcpNs_Enabled ) && \
 							( NULL != pWan_Dhcp_Dns ) && \
-							( '\0' != pWan_Dhcp_Dns[ 0 ] ) \
+							( '\0' != pWan_Dhcp_Dns[ 0 ] ) && \
+							( 1 == isValidExtraPoolDnsList(pWan_Dhcp_Dns) ) \
 						   )
 						{
-							fprintf(local_dhcpconf_file, "%sdhcp-option=%s,6,%s\n", prefix, l_cIfName, pWan_Dhcp_Dns);
-							fprintf(g_fArmConsoleLog, "DHCP_SERVER : [%s] %sdhcp-option=%s,6,%s\n", l_cIfName, prefix, l_cIfName, pWan_Dhcp_Dns);
+							char *l_cNormalizedDns = normalizeExtraPoolDnsList(pWan_Dhcp_Dns);
+							if (l_cNormalizedDns != NULL)
+							{
+								fprintf(local_dhcpconf_file, "%sdhcp-option=%s,6,%s\n", prefix, l_cIfName, l_cNormalizedDns);
+								fprintf(g_fArmConsoleLog, "DHCP_SERVER : [%s] %sdhcp-option=%s,6,%s\n", l_cIfName, prefix, l_cIfName, l_cNormalizedDns);
+								free(l_cNormalizedDns);
+							}
 						}
 					}
 				}

@@ -1017,8 +1017,14 @@ void lan_stop()
     l_iL3Inst = atoi(l_cL3Inst);
 
     sprintf(l_cSysevent_Cmd, "ipv4_%d-ifname", l_iL3Inst);
-    sysevent_get(g_iSyseventfd, g_tSysevent_token, l_cSysevent_Cmd,
-                 l_cLanIfName, sizeof(l_cLanIfName));
+
+    //utopia-develop_High_016
+    if (sysevent_get(g_iSyseventfd, g_tSysevent_token, l_cSysevent_Cmd, l_cLanIfName, sizeof(l_cLanIfName)) != 0 ||
+        !IsValidInterfaceName(l_cLanIfName, strlen(l_cLanIfName)))
+    {
+        LAN_HANDLER_LOG("LAN HANDLER FAILURE : Invalid LAN interface name, lan-stop cannot proceed\n");
+        return;
+    }
 
     sysevent_set(g_iSyseventfd, g_tSysevent_token, "ipv4-down", l_cL3Inst, 0);
     fprintf(g_fArmConsoleLog, "Calling ipv4_down with L3 Instance:%d\n", l_iL3Inst);
