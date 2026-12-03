@@ -35,6 +35,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -52,6 +53,49 @@
 #include "errno.h"
 #include "ccsp_psm_helper.h"
 #define CCSP_SUBSYS "eRT."
+
+int IsValidInterfaceName(const char *if_name, size_t length)
+{
+    size_t index;
+
+    if (length == 0 || length >= IFNAMSIZ)
+        return 0;
+
+    for (index = 0; index < length; index++) {
+        if (!isalnum((unsigned char)if_name[index]) &&
+            if_name[index] != '.' && if_name[index] != '-' &&
+            if_name[index] != '_' && if_name[index] != '+' &&
+            if_name[index] != ':') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int IsValidIPv4Addr(char* ip_addr_string)
+{
+    int ret = 1;
+    struct in_addr ip_value;
+
+    if(!inet_pton(AF_INET, ip_addr_string, &(ip_value.s_addr)))
+    {
+        return 0;
+    }
+
+    /* Here non valid IPv4 address are
+     * 1) 0.0.0.0
+     * 2) 255.255.255.255
+     * 3) multicast addresses
+     */
+    if( (0 == strcmp("0.0.0.0", ip_addr_string)) ||
+        (0 == strcmp("255.255.255.255", ip_addr_string)) ||
+        (IN_MULTICAST(ntohl(inet_addr(ip_addr_string) ))))
+    {
+        ret = 0;
+    }
+
+    return ret;
+}
 
 int vsystem(const char *fmt, ...)
 {

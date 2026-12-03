@@ -20,8 +20,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -673,16 +675,95 @@ void prepare_whitelist_urls(FILE *fp_local_dhcp_conf)
 	}		
 }
 
+STATIC int isValidExtraPoolLeaseTime(const char leaseTime[])
+{
+	long leaseValue;
+	char suffix = '\0';
+	int fields;
+	char *endptr;
+
+	if (strpbrk(leaseTime, "+-\r\n") != NULL)
+		return 0;
+
+	if (0 == strcmp(leaseTime, "infinite"))
+		return 1;
+
+	fields = sscanf(leaseTime, "%ld%c", &leaseValue, &suffix);
+	if ((fields < 0) || (fields > 2))
+		return 0;
+	errno = 0;
+	leaseValue = strtol(leaseTime, &endptr, 10);
+	if (errno != 0)
+	{
+		fprintf(g_fArmConsoleLog, "strtol: conversion failed with errno %d\n", errno);
+		return 0;
+	}
+	if (1 == fields)
+		return (*endptr == '\0');
+
+	switch (suffix)
+	{
+	case 's':
+	case 'm':
+	case 'h':
+	case 'd':
+	case 'w':
+		return (endptr[1] == '\0');
+	default:
+		return 0;
+	}
+}
+
+STATIC int isValidExtraPoolDnsList(const char *dnsList)
+{
+	const char *l_cCurrent = dnsList;
+	char l_cToken[INET_ADDRSTRLEN];
+	const char *l_cComma = NULL;
+	const char *l_cTokenEnd = NULL;
+	size_t l_iTokenLength = 0;
+
+	if (strpbrk(dnsList, "\r\n") != NULL)
+	    return 0;
+
+	while (*l_cCurrent != '\0')
+	{
+		while (isspace((unsigned char)*l_cCurrent))
+			l_cCurrent++;
+
+		l_cComma = strchr(l_cCurrent, ',');
+		l_cTokenEnd = l_cComma == NULL ? strchr(l_cCurrent, '\0') : l_cComma;
+		while ((l_cTokenEnd > l_cCurrent) &&
+		       isspace((unsigned char)*(l_cTokenEnd - 1)))
+			l_cTokenEnd--;
+		l_iTokenLength = (size_t)(l_cTokenEnd - l_cCurrent);
+
+		if ((l_iTokenLength == 0) || (l_iTokenLength >= sizeof(l_cToken)))
+			return 0;
+
+		memcpy(l_cToken, l_cCurrent, l_iTokenLength);
+		l_cToken[l_iTokenLength] = '\0';
+		if (1 != IsValidIPv4Addr(l_cToken))
+			return 0;
+
+		if (l_cComma == NULL)
+			return 1;
+		l_cCurrent = l_cComma + 1;
+	}
+
+	return 0;
+}
+
 void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhcpNs_Enabled, char *pWan_Dhcp_Dns)
 {
 	char l_cDhcpEnabled[8] = {0}, l_cSysevent_Cmd[32] = {0};
 	char l_cIpv4Inst[8] = {0}, l_cIpv4InstStatus[8] = {0};
 	char l_cDhcp_Start_Addr[16] = {0}, l_cDhcp_End_Addr[16] = {0};
-	char l_cLan_Subnet[16] = {0}, l_cDhcp_Lease_Time[8] = {0}, l_cIfName[8] = {0};
+	char l_cLan_Subnet[16] = {0}, l_cDhcp_Lease_Time[16] = {0}, l_cIfName[IFNAMSIZ] = {0};
 	char l_cPools[8] = {0};
 	char *l_cToken = NULL;	
-	int l_iPool, l_iIpv4Inst;
+	int l_iPool, l_iIpv4Inst, l_iSyseventRc;
 	errno_t safec_rc = -1;
+	struct in_addr subnet_addr;
     
 	sysevent_get(g_iSyseventfd, g_tSysevent_token, 
 				 "dhcp_server_current_pools", l_cPools, sizeof(l_cPools));
@@ -751,11 +832,19 @@ void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhc
 					if(safec_rc < EOK){
 						ERR_CHK(safec_rc);
 					}
-    				sysevent_get(g_iSyseventfd, g_tSysevent_token, 
+					l_iSyseventRc = sysevent_get(g_iSyseventfd, g_tSysevent_token,
 								 l_cSysevent_Cmd, l_cIfName, sizeof(l_cIfName));
 
 					//TODO prefix is not considered for first drop
-                                        if ((0 != l_cDhcp_Start_Addr[0]) && (0 != l_cDhcp_End_Addr[0]))
+					if ((0 != l_cDhcp_Start_Addr[0]) &&
+					    (0 != l_cDhcp_End_Addr[0]) &&
+					    (1 == IsValidIPv4Addr(l_cDhcp_Start_Addr)) &&
+					    (1 == IsValidIPv4Addr(l_cDhcp_End_Addr)) &&
+					    (1 == inet_pton(AF_INET, l_cLan_Subnet, &subnet_addr)) &&
+					    (1 == isValidSubnetMask(l_cLan_Subnet)) &&
+					    (1 == isValidExtraPoolLeaseTime(l_cDhcp_Lease_Time)) &&
+					    (0 == l_iSyseventRc) &&
+					    (1 == IsValidInterfaceName(l_cIfName, strlen(l_cIfName))))
 					{
 						fprintf(local_dhcpconf_file, "%sinterface=%s\n", prefix, l_cIfName);
 						fprintf(local_dhcpconf_file, "%sdhcp-range=set:%d,%s,%s,%s,%s\n", prefix, l_iPool,
@@ -767,8 +856,7 @@ void do_extra_pools (FILE *local_dhcpconf_file, char *prefix, unsigned char bDhc
 
 						// Needs to configure dhcp option for corresponding interface wan dns servers
 						if( ( bDhcpNs_Enabled ) && \
-							( NULL != pWan_Dhcp_Dns ) && \
-							( '\0' != pWan_Dhcp_Dns[ 0 ] ) \
+							( 1 == isValidExtraPoolDnsList(pWan_Dhcp_Dns) ) \
 						   )
 						{
 							fprintf(local_dhcpconf_file, "%sdhcp-option=%s,6,%s\n", prefix, l_cIfName, pWan_Dhcp_Dns);
@@ -2160,10 +2248,14 @@ void check_and_get_wan_dhcp_dns( char *pl_cWan_Dhcp_Dns )
 
 	fprintf( g_fArmConsoleLog, "DHCP SERVER : wan_dhcp_dns:%s\n", l_cWan_Dhcp_Dns );
 
-	// Replace " "(space) charecter as ","(comma)
+	// Replace spaces between DNS entries with commas.
 	while( l_cWan_Dhcp_Dns[ charCounter ] != '\0' )
 	{
-		if( l_cWan_Dhcp_Dns[ charCounter ] == ' ' )
+		if( ( l_cWan_Dhcp_Dns[ charCounter ] == ' ' ) &&
+		    ( charCounter > 0 ) &&
+		    ( l_cWan_Dhcp_Dns[ charCounter - 1 ] != ',' ) &&
+		    ( l_cWan_Dhcp_Dns[ charCounter + 1 ] != '\0' ) &&
+		    ( l_cWan_Dhcp_Dns[ charCounter + 1 ] != ',' ) )
 		{
 			l_cWan_Dhcp_Dns[ charCounter ] = ',';
 		}

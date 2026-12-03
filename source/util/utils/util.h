@@ -35,6 +35,7 @@
 
 #ifndef __SERV_UTIL__
 #define __SERV_UTIL__
+#include <stddef.h>
 #include <sysevent/sysevent.h>
 
 #define SE_SERV         "127.0.0.1"
@@ -42,6 +43,27 @@
 #ifndef NELEMS
 #define NELEMS(arr)     (sizeof(arr) / sizeof((arr)[0]))
 #endif
+
+/**
+* @brief Validate a network interface name.
+*
+* @param[in] if_name - Pointer to the interface name string to validate.
+* @param[in] length - Length of @p if_name in characters, excluding the
+* terminating NUL character.
+*
+* @return 1 if the interface name is valid; otherwise, 0.
+*/
+int IsValidInterfaceName(const char *if_name, size_t length);
+
+/**
+* @brief Validate an IPv4 address, excluding unspecified, limited broadcast,
+*        and multicast addresses.
+*
+* @param[in] ip_addr_string - Pointer to the IPv4 address string to validate.
+*
+* @return 1 if the address is valid; otherwise, 0.
+*/
+int IsValidIPv4Addr(char* ip_addr_string);
 
 #if defined (WIFI_MANAGE_SUPPORTED)
 #define MANAGE_WIFI_PSM_STR "dmsb.MultiLAN.ManageWiFi_l3net"
