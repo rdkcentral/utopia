@@ -576,6 +576,11 @@ case "$1" in
                      fi
              fi
         fi
+        # pnm-status/bring-lan can be missed if it is set before the lan handler is registered
+        if [ -z "`sysevent get primary_lan_l3net`" ]; then
+            echo_t "RDKB_SYSTEM_BOOT_UP_LOG : primary_lan_l3net empty, running bring-lan"
+            sh $THIS bring-lan
+        fi
         # TODO call the restart routine
         sysevent set ipv4-up `sysevent get primary_lan_l3net`
    ;;
