@@ -444,6 +444,7 @@ case "$1" in
         fi
 
         sysevent set primary_lan_l3net ${INST}
+        echo_t "RDKB_SYSTEM_BOOT_UP_LOG : DBG primary_lan_l3net set to ${INST}, uptime=$(cut -d. -f1 /proc/uptime) lan-status='`sysevent get lan-status`'"
 	#BRLAN0 ISSUE : Manually invoking lan-start to fix brlan0 failure during intial booting. Root cause for event has to be identified
 	   	if [ "$RPI_SPECIFIC" = "rpi" ] || [ "$BOX_TYPE" = "bpi" ]; then
         		        sleep 2
@@ -480,6 +481,7 @@ case "$1" in
    ;;
 
    pnm-replay)
+        echo_t "RDKB_SYSTEM_BOOT_UP_LOG : DBG lan handler registered, uptime=$(cut -d. -f1 /proc/uptime) pnm-status='`sysevent get pnm-status`' lan_handler_async='`sysevent get lan_handler_async`' primary_lan_l3net='`sysevent get primary_lan_l3net`' PsmSsp='`pidof PsmSsp`' CcspPandMSsp='`pidof CcspPandMSsp`'"
         # pnm-status may already be up before this handler was registered; syseventd does not replay it
         if [ "`sysevent get pnm-status`" = "up" ] && [ -z "`sysevent get lan_handler_async`" ]; then
             echo_t "RDKB_SYSTEM_BOOT_UP_LOG : pnm-status already up at registration, replaying"
@@ -563,6 +565,7 @@ case "$1" in
    ;;
 
    lan-start)
+        echo_t "RDKB_SYSTEM_BOOT_UP_LOG : DBG lan-start entry, uptime=$(cut -d. -f1 /proc/uptime) primary_lan_l3net='`sysevent get primary_lan_l3net`' lan-status='`sysevent get lan-status`' lan_handler_async='`sysevent get lan_handler_async`' pnm-status='`sysevent get pnm-status`'"
         if [ "$RPI_SPECIFIC" = "rpi" ] || [ "$BOX_TYPE" = "bpi" ] || [ "$BOX_TYPE" = "HUB4" ] || [ "$BOX_TYPE" = "SR213" ] || [ "$BOX_TYPE" = "SCER11BEL" ] || [ "$BOX_TYPE" = "SCXF11BFL" ] || [ "$BOX_TYPE" = "XER2" ]; then
              L3Net=`sysevent get primary_lan_l3net`
              if [ -z "$L3Net" ]; then
@@ -590,6 +593,7 @@ case "$1" in
             sh $THIS bring-lan
         fi
         # TODO call the restart routine
+        echo_t "RDKB_SYSTEM_BOOT_UP_LOG : DBG lan-start raising ipv4-up '`sysevent get primary_lan_l3net`', uptime=$(cut -d. -f1 /proc/uptime)"
         sysevent set ipv4-up `sysevent get primary_lan_l3net`
    ;;
    *)

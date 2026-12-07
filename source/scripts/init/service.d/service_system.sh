@@ -93,6 +93,7 @@ service_start ()
       sysevent set managed-start
 
       # Start the network
+      echo "RDKB_SYSTEM_BOOT_UP_LOG : DBG service_system raising forwarding-start, uptime=$(cut -d. -f1 /proc/uptime)" > /dev/console
       sysevent set forwarding-start
 
       # Start the http daemon

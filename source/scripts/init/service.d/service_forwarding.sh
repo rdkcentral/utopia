@@ -187,6 +187,7 @@ service_start ()
 		sysevent set wan-start
 	fi
          STATUS=`sysevent get lan-status`
+         echo_t "RDKB_SYSTEM_BOOT_UP_LOG : DBG service_forwarding uptime=$(cut -d. -f1 /proc/uptime) lan-status='$STATUS' LANRESTART_STATUS='$LANRESTART_STATUS' primary_lan_l3net='`sysevent get primary_lan_l3net`'"
          if [ "started" != "$STATUS" ] || [ "true" = "$LANRESTART_STATUS" ] ; then
             ulog forwarding status "starting lan"
             sysevent set lan-start
