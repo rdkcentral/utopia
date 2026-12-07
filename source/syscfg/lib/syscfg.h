@@ -195,6 +195,7 @@ int syscfg_getall2(char *buf, size_t bufsz, size_t *outsz);
 * @retval ERR_xxx various errors codes dependening on the failure.
 *
 * @note Only changes syscfg hash table; persistent store contents not changed until 'commit' operation.
+* @note Names and namespaces cannot contain '=', CR, or LF; values cannot contain CR or LF.
 *
 */
 int syscfg_set_ns             (const char *ns, const char *name, const char *value);
