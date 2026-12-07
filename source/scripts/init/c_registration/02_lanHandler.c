@@ -44,6 +44,7 @@
 #define SERVICE_DEFAULT_HANDLER "/etc/utopia/service.d/lan_handler.sh"
 
 #if defined(_COSA_INTEL_USG_ARM_) && !defined(INTEL_PUMA7) && !defined(_COSA_BCM_ARM_) && !defined(_PLATFORM_IPQ_) && !defined(_COSA_QCA_ARM_) && !defined(_PLATFORM_BANANAPI_R4_) && !defined(_PLATFORM_GENERICARM_)
+#define LAN_PNM_REPLAY
 const char* SERVICE_CUSTOM_EVENTS[] = {
     "pnm-status|/etc/utopia/service.d/lan_handler.sh",
     "bring-lan|/usr/bin/service_dhcp",
@@ -68,6 +69,7 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
     "erouter_mode-updated|/usr/bin/service_dhcp|NULL|"TUPLE_FLAG_EVENT,
     NULL };
 #else
+#define LAN_PNM_REPLAY
 const char* SERVICE_CUSTOM_EVENTS[] = { 
     "pnm-status|/etc/utopia/service.d/lan_handler.sh",
     "bring-lan|/etc/utopia/service.d/lan_handler.sh",
@@ -79,6 +81,10 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
 
 void srv_register(void) {
    sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
+#ifdef LAN_PNM_REPLAY
+   /* pnm-status may have been set to up before registration; replay it */
+   v_secure_system(SERVICE_DEFAULT_HANDLER " pnm-replay");
+#endif
 }
 #ifdef RDKB_EXTENDER_ENABLED
 void stop_service()

@@ -479,6 +479,14 @@ case "$1" in
 
    ;;
 
+   pnm-replay)
+        # pnm-status may already be up before this handler was registered; syseventd does not replay it
+        if [ "`sysevent get pnm-status`" = "up" ] && [ -z "`sysevent get lan_handler_async`" ]; then
+            echo_t "RDKB_SYSTEM_BOOT_UP_LOG : pnm-status already up at registration, replaying"
+            sh $THIS pnm-status up &
+        fi
+   ;;
+
    iot_status)
             echo_t "IOT_LOG : lan_handler received $2 status"
 
