@@ -77,6 +77,10 @@
 #include <ccsp_base_api.h>
 #include "ccsp_memory.h"
 static const char* const service_routed_component_id = "ccsp.routed";
+#elif defined (UNIT_TEST_DOCKER_SUPPORT)
+#include "ccsp_psm_helper.h"
+#include <ccsp_base_api.h>
+#include "ccsp_memory.h"
 #endif
 #include "secure_wrapper.h"
 #define PROG_NAME       "SERVICE-ROUTED"
@@ -111,7 +115,7 @@ static const char* const service_routed_component_id = "ccsp.routed";
 #endif
 
 #define RA_INTERVAL 60
-#if defined (_HUB4_PRODUCT_REQ_) || defined (RDKB_EXTENDER_ENABLED) || defined (FEATURE_RDKB_CONFIGURABLE_WAN_INTERFACE) || defined(_RDKB_GLOBAL_PRODUCT_REQ_)
+#if defined (_HUB4_PRODUCT_REQ_) || defined (RDKB_EXTENDER_ENABLED) || defined (FEATURE_RDKB_CONFIGURABLE_WAN_INTERFACE) || defined(_RDKB_GLOBAL_PRODUCT_REQ_) || defined (UNIT_TEST_DOCKER_SUPPORT)
 #define CCSP_SUBSYS  "eRT."
 #define PSM_VALUE_GET_STRING(name, str) PSM_Get_Record_Value2(bus_handle, CCSP_SUBSYS, name, NULL, &(str))
 STATIC void* bus_handle = NULL;
@@ -1156,14 +1160,15 @@ STATIC int gen_zebra_conf(int sefd, token_t setok)
 #endif//_HUB4_PRODUCT_REQ_
 
     // If the current prefix is the same as the previous prefix, no need to advertise the previous one with a lifetime of 0
-    if(strncmp(prefix, orig_prefix, 64) == 0) {
+    if(strlen(orig_prefix) && strncmp(prefix, orig_prefix, 64) == 0) {
+        // Keep the sysevent: lan_prefix may still be stale here while WanMgr is switching to a new prefix.
+        fprintf(logfptr, "%s: previous prefix %s equals current prefix, not advertising it\n", __FUNCTION__, orig_prefix);
         strncpy(orig_prefix, "", sizeof(orig_prefix));
-        sysevent_set(sefd, setok, "previous_ipv6_prefix", orig_prefix, 0);
     }
 
 #ifdef MULTILAN_FEATURE
     sysevent_get(sefd, setok, COSA_DML_DHCPV6C_PREF_PRETM_SYSEVENT_NAME, preferred_lft, sizeof(preferred_lft));
-    sysevent_get(sefd, setok, COSA_DML_DHCPV6C_PREF_PRETM_SYSEVENT_NAME, valid_lft, sizeof(valid_lft));
+    sysevent_get(sefd, setok, COSA_DML_DHCPV6C_PREF_VLDTM_SYSEVENT_NAME, valid_lft, sizeof(valid_lft));
 #else
     sysevent_get(sefd, setok, "ipv6_prefix_prdtime", preferred_lft, sizeof(preferred_lft));
     sysevent_get(sefd, setok, "ipv6_prefix_vldtime", valid_lft, sizeof(valid_lft));

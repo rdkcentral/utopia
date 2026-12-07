@@ -740,7 +740,6 @@ static int ddns_update_server(struct serv_ddns *sdd)
 
     if (unlink("/var/run/updating_ddns_server.txt") != 0)
         ret = -1;
-
 EXIT:
     serv_ddns_write_status(sdd);
     syscfg_commit();
