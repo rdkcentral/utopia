@@ -303,6 +303,7 @@ void bring_lan_up()
 	char *l_cParam[1] = {0};
 	int uptime = 0;
 	char buffer[64]= { 0 };
+    int retry;
     char l_multilan_feature[8] = {0};
 	get_dateanduptime(buffer,&uptime);
 	print_uptime("Lan_init_start", NULL, NULL);
@@ -314,7 +315,22 @@ void bring_lan_up()
 	{
 		//L3 Instance
 		snprintf(l_cPsm_Parameter, sizeof(l_cPsm_Parameter), "dmsb.MultiLAN.PrimaryLAN_l3net");
-	    l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+        for (retry = 0; retry < 10; retry++) {
+            l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+            if ((CCSP_SUCCESS == l_iRet_Val) && (l_cpPsm_Get != NULL) && (l_cpPsm_Get[0] != '\0')) {
+                strncpy(l_cPrimaryLan_L3Net, l_cpPsm_Get, sizeof(l_cPrimaryLan_L3Net) - 1);
+                fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L3INST=%s resolved after %d retries\n", l_cPrimaryLan_L3Net, retry);
+                break;
+            }
+            fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L3INST not ready retry=%d\n", retry + 1);
+            sleep(1);
+        }
+        if (l_cPrimaryLan_L3Net[0] == '\0') {
+            fprintf(g_fArmConsoleLog,"RDKB_SYSTEM_BOOT_UP_LOG : L3INST unresolved after retries\n");
+        }
+        
+
+        /*l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
     	if (CCSP_SUCCESS != l_iRet_Val || l_cpPsm_Get == NULL)
 	    {    
     	    fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L3INST returned null, retrying\n");
@@ -333,11 +349,24 @@ void bring_lan_up()
     	{    
 	        strncpy(l_cPrimaryLan_L3Net, l_cpPsm_Get, sizeof(l_cPrimaryLan_L3Net));
     	    fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L3INST is:%s\n", l_cPrimaryLan_L3Net);
-		}
+		}*/
 
 		// L2 Instance
 		snprintf(l_cPsm_Parameter, sizeof(l_cPsm_Parameter), "dmsb.MultiLAN.PrimaryLAN_l2net");
-		l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+        for (retry = 0; retry < 10; retry++) {
+            l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+            if ((CCSP_SUCCESS == l_iRet_Val) && (l_cpPsm_Get != NULL) && (l_cpPsm_Get[0] != '\0')) {
+                strncpy(l_cL2Inst, l_cpPsm_Get, sizeof(l_cL2Inst) - 1);
+                fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L2INST=%s resolved after %d retries\n",l_cL2Inst, retry);
+                break;
+            }
+            fprintf(g_fArmConsoleLog,"RDKB_SYSTEM_BOOT_UP_LOG : L2INST not ready retry=%d\n",retry + 1);
+            sleep(1);
+        }
+        if (l_cL2Inst[0] == '\0') {
+            fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L2INST unresolved after retries\n");
+        }
+		/*l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
         if (CCSP_SUCCESS != l_iRet_Val || l_cpPsm_Get == NULL)
         {
             fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L2INST returned null, retrying\n");
@@ -356,11 +385,24 @@ void bring_lan_up()
         {
             strncpy(l_cL2Inst, l_cpPsm_Get, sizeof(l_cL2Inst));
             fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : L2INST is:%s\n", l_cL2Inst);
-        }		
+        }*/		
 
 		// BRPORT
 		snprintf(l_cPsm_Parameter, sizeof(l_cPsm_Parameter), "dmsb.MultiLAN.PrimaryLAN_brport");
-		l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+        for (retry = 0; retry < 10; retry++) {
+            l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
+            if ((CCSP_SUCCESS == l_iRet_Val) && (l_cpPsm_Get != NULL) && (l_cpPsm_Get[0] != '\0')) {
+                strncpy(l_cLan_Brport, l_cpPsm_Get, sizeof(l_cLan_Brport)-1);
+                fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT=%s resolved after %d retries\n", 
+                    l_cLan_Brport, retry);
+                break;
+            }
+            fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT not ready retry=%d\n", retry + 1);
+            sleep(1);
+        }
+        if (l_cLan_Brport[0] == '\0') {
+            fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT unresolved after retries\n");}
+		/*l_iRet_Val = PSM_VALUE_GET_STRING(l_cPsm_Parameter, l_cpPsm_Get);
         if (CCSP_SUCCESS != l_iRet_Val || l_cpPsm_Get == NULL)
         {
             fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT returned null, retrying\n");
@@ -379,7 +421,7 @@ void bring_lan_up()
         {
             strncpy(l_cLan_Brport, l_cpPsm_Get, sizeof(l_cLan_Brport));
             fprintf(g_fArmConsoleLog, "RDKB_SYSTEM_BOOT_UP_LOG : BRPORT is:%s\n", l_cLan_Brport);
-        }
+        }*/
 
 		//HSINST
 		snprintf(l_cPsm_Parameter, sizeof(l_cPsm_Parameter), "dmsb.MultiLAN.HomeSecurity_l3net");
@@ -405,7 +447,11 @@ void bring_lan_up()
         }
 		
 
-		if (0 != l_cPrimaryLan_L3Net[0])
+        LAN_HANDLER_LOG("RDKB_SYSTEM_BOOT_UP_LOG : bring_lan_up resolved L3='%s' L2='%s' BRPORT='%s' HS='%s'\n",
+            l_cPrimaryLan_L3Net, l_cL2Inst, l_cLan_Brport, l_cHomeSecurity_L3net);
+
+		//if (0 != l_cPrimaryLan_L3Net[0])
+        if ((0 != l_cPrimaryLan_L3Net[0]) && (0 != l_cL2Inst[0]) && (0 != l_cLan_Brport[0]))
 		{
 			snprintf(l_cEvent_Name, sizeof(l_cEvent_Name), "ipv4_%s-status", l_cPrimaryLan_L3Net);
 			sysevent_setcallback(g_iSyseventfd, g_tSysevent_token, ACTION_FLAG_NONE,
@@ -415,6 +461,8 @@ void bring_lan_up()
 			snprintf(l_cAsyncId, sizeof(l_cAsyncId), "%d %d", l_sAsyncID.action_id, l_sAsyncID.trigger_id);
 			sysevent_set(g_iSyseventfd, g_tSysevent_token, "lan_handler_async", l_cAsyncId, 0);
 
+            LAN_HANDLER_LOG( "RDKB_SYSTEM_BOOT_UP_LOG : programming, primary_lan_l3net=%s "
+                "primary_lan_l2net=%s, primary_lan_brport=%s\n", l_cPrimaryLan_L3Net, l_cL2Inst, l_cLan_Brport);
 			sysevent_set(g_iSyseventfd, g_tSysevent_token, "primary_lan_l3net", l_cPrimaryLan_L3Net, 0);
 			sysevent_set(g_iSyseventfd, g_tSysevent_token, "primary_lan_l2net", l_cL2Inst, 0);
 			sysevent_set(g_iSyseventfd, g_tSysevent_token, "primary_lan_brport", l_cLan_Brport, 0);
@@ -434,7 +482,9 @@ void bring_lan_up()
 		}
         else
 		{
-			LAN_HANDLER_LOG("LAN HANDLER FAILURE : PrimaryLAN_l3net is empty after all PSM retries, LAN start cannot proceed\n");
+            LAN_HANDLER_LOG("RDKB_SYSTEM_BOOT_UP_LOG : bring_lan_up aborted L3='%s' L2='%s' BRPORT='%s' HS='%s'\n",
+                l_cPrimaryLan_L3Net, l_cL2Inst, l_cLan_Brport, l_cHomeSecurity_L3net);
+			//LAN_HANDLER_LOG("LAN HANDLER FAILURE : PrimaryLAN_l3net is empty after all PSM retries, LAN start cannot proceed\n");
 		}
 	}
 	else
