@@ -6517,8 +6517,11 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
 #if defined(CONFIG_CCSP_WAN_MGMT_PORT)
           tmpQuery[0] = '\0';
           ret = syscfg_get(NULL, "mgmt_wan_httpport_ert", tmpQuery, sizeof(tmpQuery));
-          if(ret == 0)
-              strcpy(httpport, tmpQuery);
+          if(ret == 0) {
+              /* tmpQuery holds up to MAX_QUERY-1 characters, httpport only 63 */
+              errno_t safec_rc = strcpy_s(httpport, sizeof(httpport), tmpQuery);
+              ERR_CHK(safec_rc);
+          }
 #endif
   	if ((ret != 0) || ('\0' == httpport[0])) {
             strcpy(httpport, "8080");
