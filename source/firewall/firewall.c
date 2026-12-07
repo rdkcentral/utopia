@@ -6513,7 +6513,7 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
   	char httpsport[64] = {0};
   	char tmpQuery[MAX_QUERY];
 		
-        ret = syscfg_get(NULL, "mgmt_wan_httpport", httpport, sizeof(port));
+        ret = syscfg_get(NULL, "mgmt_wan_httpport", httpport, sizeof(httpport));
 #if defined(CONFIG_CCSP_WAN_MGMT_PORT)
           tmpQuery[0] = '\0';
           ret = syscfg_get(NULL, "mgmt_wan_httpport_ert", tmpQuery, sizeof(tmpQuery));
@@ -6532,7 +6532,10 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
         {
            if ((0 == strcmp(httpport, port)) || (0 == strcmp(httpsport, port)))
 	   {
-              fprintf(filt_fp, "-A wan2self_mgmt -i %s %s -p tcp -m tcp --dport %s -j webui_limit\n", interface, src, port);
+              /* Under MAP-E, IPv4 WAN traffic arrives on the tunnel interface, as for the ACCEPT rule below.
+               * Only the WAN interface is replaced; eCM and eMTA rules keep their own interface. */
+              const char *webui_if = (isMAPEReady && (0 == strcmp(interface, current_wan_ifname))) ? MAPE_TUNNEL_INTERFACE : interface;
+              fprintf(filt_fp, "-A wan2self_mgmt -i %s %s -p tcp -m tcp --dport %s -j webui_limit\n", webui_if, src, port);
            }
 	   else
 	   {
