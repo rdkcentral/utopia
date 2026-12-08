@@ -1716,41 +1716,15 @@ static int handle_send_notification_msg_data(const int local_fd, const token_t w
 
 
 /*
- * Procedure     : handle_show_data_elements
- * Purpose       : Handle an se_show_data_elements msg
- * Parameters    :
- *    who          : 
- *    msg          : the message
- * Return Code   :
- *     0            : Message handled.
- *    !0            : some error
- */
-static int handle_show_data_elements(const token_t who, se_show_data_elements_msg *msg)
-{
-   int   filename_bytes;
-   int   rc             = 0;
-   char *inmsg_data_ptr = (char *)&(msg->data);
-
-   char *filename_str   = SE_msg_get_string(inmsg_data_ptr, &filename_bytes);
-
-
-   // extract the filename string.
-   if (NULL == filename_str || 0 >= filename_bytes) {
-      rc = ERR_BAD_PARAMETER;
-   } else {
-
-      DATA_MGR_show(filename_str);
-   }
-
-   // no reply is expected
-   return(rc);
-}
-
-/*
  =======================================================================
                    EXECUTABLE ACTIONS
  =======================================================================
 */
+
+static int handle_show_data_elements(void)
+{
+   return DATA_MGR_show();
+}
 
 /*
  * Procedure     : make_blocked_exec_link
@@ -2563,8 +2537,7 @@ static int handle_messagedata_from_client(const int fd)
       }
       case (SE_MSG_SHOW_DATA_ELEMENTS):
       {
-         se_show_data_elements_msg *new = (se_show_data_elements_msg *)msg;
-         rc = handle_show_data_elements(who, new);
+         rc = handle_show_data_elements();
          CLI_MGR_clear_client_error_by_fd (fd);
          break;
       }
@@ -2729,8 +2702,7 @@ static int handle_message_from_client(const int fd)
       }
       case (SE_MSG_SHOW_DATA_ELEMENTS):
       {
-         se_show_data_elements_msg *new = (se_show_data_elements_msg *)&msg;
-         rc = handle_show_data_elements(who, new);
+         rc = handle_show_data_elements();
          CLI_MGR_clear_client_error_by_fd (fd);
          return(rc);
          break;

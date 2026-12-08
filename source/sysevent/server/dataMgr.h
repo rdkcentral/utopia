@@ -379,16 +379,10 @@ int DATA_MGR_init(void);
 int DATA_MGR_deinit(void);
 
 /**
-* @brief Print the value of all data items known to syseventd.
+* @brief Dump data elements to the fixed, daemon-owned diagnostic file.
 *
-* This function dumps all data items (tuples).
-*
-* @param[in] file - Name of the file to dump the values to.
-*
-* @return The status of the operation.
-* @retval 0 if the operation is successful.
-*
+* @return 0 on success; a negative error code otherwise.
 */
-int DATA_MGR_show(char *file);
+int DATA_MGR_show(void);
 
 #endif   // __DATA_MGR_H_

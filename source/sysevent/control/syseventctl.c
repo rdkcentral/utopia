@@ -694,7 +694,7 @@ static void printhelp(char *name) {
       printf ("          notified output stores into -> /tmp/notify_data.bin\n");
       printf ("    rm_async asyncid_1 asyncid_2\n");
       printf ("       asyncid_1 and 2 are two halves of an asyncid\n");
-      printf ("    show  name_of_file_to_print_to\n");
+      printf ("    show  name_of_file (dump path is fixed by syseventd)\n");
       printf ("    debug debug_level\n");
       printf ("    debug 0xFEEDFEED\n");
       printf ("          print system stats\n");
