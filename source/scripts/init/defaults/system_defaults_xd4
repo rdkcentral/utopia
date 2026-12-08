@@ -1336,8 +1336,8 @@ $dslite_tcpmss_1=1420
 $CredDwnld_Enable=false
 $CredDwnld_Use=false
 
-#CA store download is disabled by default
-$DLCaStoreEnabled=false
+#CA store download is enabled by default
+$DLCaStoreEnabled=true
 
 #ocsp staple support
 $EnableOCSPStapling=true
@@ -1445,6 +1445,10 @@ $FwDwld_AvlMem_RsrvThreshold=20
 
 #FwDwld_ImageProcMemPercent Default value
 $FwDwld_ImageProcMemPercent=0
+$edns_packet_size=1232
 
 #DeviceType default value
 $DeviceType=PROD
+
+#SystemdAnalyze default value 
+$SystemdAnalyzeEnable=false

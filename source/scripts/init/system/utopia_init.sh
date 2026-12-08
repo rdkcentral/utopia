@@ -282,6 +282,26 @@ if [ -z "$DEVICETYPE_MIGRATE" ]; then
     syscfg commit
 fi
 
+#Change DLCaStoreEnabled on firmware upgrade
+DLCASTORE_MIGRATE="$(syscfg get DLCaStoreEnabled_migrate)"
+if [ -z "$DLCASTORE_MIGRATE" ]; then
+    CURRENT_DLCASTORE="$(syscfg get DLCaStoreEnabled)"
+    echo_t "[utopia][init] DLCaStoreEnabled is $CURRENT_DLCASTORE"
+    # When DLCaStoreEnabled has never been set in syscfg, CURRENT_DLCASTORE will be empty.
+    # Explicitly migrate empty/unset or non-true DLCaStoreEnabled values to true.
+    if [ -z "$CURRENT_DLCASTORE" ]; then
+        echo_t "[utopia][init] DLCaStoreEnabled is unset or empty, migrating to true"
+        syscfg set DLCaStoreEnabled "true"
+    elif [ "$CURRENT_DLCASTORE" != "true" ]; then
+        echo_t "[utopia][init] setting DLCaStoreEnabled to true"
+        syscfg set DLCaStoreEnabled "true"
+    else
+        echo_t "[utopia][init] DLCaStoreEnabled is already true, no change needed"
+    fi
+    syscfg set DLCaStoreEnabled_migrate "1"
+    syscfg commit
+fi
+
 if [ -f $SYSCFG_OLDBKUP_FILE ];then
 	rm -rf $SYSCFG_OLDBKUP_FILE
 fi
@@ -366,6 +386,7 @@ fi
    rm -f $MAINT_END
    # Remove DHCP lease file
    rm -f /nvram/dnsmasq.leases
+   rm -f /nvram/dns_failover.conf
    rm -f /nvram/server-IfaceMgr.xml
    rm -f /nvram/server-AddrMgr.xml
    rm -f /nvram/server-CfgMgr.xml
