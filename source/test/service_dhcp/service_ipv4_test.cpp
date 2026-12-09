@@ -195,9 +195,15 @@ TEST_F(ServiceDhcpIpv4Test, teardown_instance)
     snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), "ipv4_1-ifname");
     char l_cIfName[16] = "erouter0";
 
-    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq(l_cSysevent_Cmd), _, _)).Times(1)
-        .WillOnce(testing::DoAll(
+    // Read once by remove_config() and once by the bridge-mode TSIP check
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq(l_cSysevent_Cmd), _, _)).Times(2)
+        .WillRepeatedly(testing::DoAll(
             testing::SetArrayArgument<3>(l_cIfName, l_cIfName + strlen(l_cIfName) + 1),
+            Return(0)));
+
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("bridge_mode"), _, _)).Times(1)
+        .WillOnce(testing::DoAll(
+            testing::SetArrayArgument<3>(emptyString, emptyString + strlen(emptyString) + 1),
             Return(0)));
 
     memset(l_cSysevent_Cmd, 0, sizeof(l_cSysevent_Cmd));
