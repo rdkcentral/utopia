@@ -80,15 +80,25 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
 void srv_register(void) {
    sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
    printf("RDKB_SYSTEM_BOOT_UP_LOG : lan_handler registration complete\n");
+   fflush(stdout);
+   v_secure_system(
+    "echo \"RDKB_SYSTEM_BOOT_UP_LOG : REG_STATE "
+    "pnm=$(sysevent get pnm-status) "
+    "l3=$(sysevent get primary_lan_l3net) "
+    "async=$(sysevent get lan_handler_async)\" "
+    ">> /rdklogs/logs/Consolelog.txt.0");
    /*
      * Recover from race where pnm-status reached 'up'
      * before lan_handler registration.
      */
-    /*if (system("sh -c '[ \"$(sysevent get pnm-status)\" = \"up\" ] && "
-               "[ -z \"$(sysevent get primary_lan_l3net)\" ]'") == 0)
-    {
-        system("/etc/utopia/service.d/lan_handler.sh pnm-status up &");
-    }*/
+    v_secure_system(
+    "sh -c '"
+    "if [ \"$(sysevent get pnm-status)\" = \"up\" ] && "
+    "[ -z \"$(sysevent get primary_lan_l3net)\" ]; then "
+    "echo \"RDKB_SYSTEM_BOOT_UP_LOG : replaying missed bring-lan\" >> /rdklogs/logs/Consolelog.txt.0; "
+    "/etc/utopia/service.d/lan_handler.sh bring-lan; "
+    "fi'"
+);
 }
 #ifdef RDKB_EXTENDER_ENABLED
 void stop_service()
