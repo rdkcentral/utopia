@@ -2534,7 +2534,7 @@ static int prepare_globals_from_configuration(void)
    syscfg_get(NULL, "emta_wan_ifname", emta_wan_ifname, sizeof(emta_wan_ifname));
 #endif
    syscfg_get(NULL, "eth_wan_enabled", eth_wan_enabled, sizeof(eth_wan_enabled));
-   if (0 == strcmp("true", eth_wan_enabled))
+   if (0 == strcmp("true", eth_wan_enabled) || 0 == access("/nvram/PON_GATEWAY", F_OK))
       bEthWANEnable = TRUE;
 
 #if defined (AMENITIES_NETWORK_ENABLED)
