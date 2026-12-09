@@ -368,14 +368,16 @@ case "$1" in
 	fi
    	if [ x = x"`sysevent get lan_handler_async`" ]; then
         eval `psmcli get -e INST dmsb.MultiLAN.PrimaryLAN_l3net L2INST dmsb.MultiLAN.PrimaryLAN_l2net BRPORT dmsb.MultiLAN.PrimaryLAN_brport HSINST dmsb.MultiLAN.HomeSecurity_l3net`
-	if [ -z "$INST" ]
+	echo_t "PAM_DBG: INST='$INST'"
+    echo_t "PAM_DBG: PSM value='$(psmcli get dmsb.MultiLAN.PrimaryLAN_l3net)'"
+    if [ -z "$INST" ]
 	    then
 		echo_t "THE INSTANT=$INST"
 		echo_t "THE INSTANT=$INST"
         #(use a simpler test than this -- but Hacky, since it assumes everything we want is not XB3!!)if [ "$BOX_TYPE" = "TCCBR" ] || [ "$BOX_TYPE" = "XB6" -a "$MANUFACTURE" = "Technicolor" ] || [ "$BOX_TYPE" = "XB7" -a "$MANUFACTURE" = "Technicolor" ] ; then
 	if ( [ "$BOX_TYPE" != "XB3" ] && ( [ "$MANUFACTURE" = "Technicolor" ] || [ "$MANUFACTURE" = "Sercomm" ] ) )  || [ "$BOX_TYPE" = "rpi" ] || [ "$BOX_TYPE" = "bpi" ]; then
                 	COUNTER=1
-			while [ $COUNTER -lt 10 ]; do
+			while [ $COUNTER -lt 60 ]; do
 				echo_t "RDKB_SYSTEM_BOOT_UP_LOG : INST returned null , retrying $COUNTER"
 				INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l3net`
 				echo_t "THE INSTANCE=$INST"
@@ -387,6 +389,10 @@ case "$1" in
 			        COUNTER=`expr $COUNTER + 1`
 				echo_t "THE COUNTER =$COUNTER"
 			done
+            if [ -z "$INST" ]; then
+               echo_t "RDKB_SYSTEM_BOOT_UP_LOG : ERROR PrimaryLAN_l3net still empty after 60s"
+               return;
+            fi
 		else
 			echo_t "RDKB_SYSTEM_BOOT_UP_LOG : INST returned null, retrying"
 			INST=`psmcli get dmsb.MultiLAN.PrimaryLAN_l3net`
