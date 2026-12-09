@@ -78,8 +78,8 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
 #endif
 
 void srv_register(void) {
-   sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
-   printf("RDKB_SYSTEM_BOOT_UP_LOG : lan_handler registration complete\n");
+   int ret = sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
+   printf("RDKB_SYSTEM_BOOT_UP_LOG : lan_handler registration complete, ret: %d\n"m ret);
    fflush(stdout);
    v_secure_system(
     "echo \"RDKB_SYSTEM_BOOT_UP_LOG : REG_STATE "
