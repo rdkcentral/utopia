@@ -2322,6 +2322,10 @@ void do_ipv6_nat_table(FILE* fp)
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
 
+#ifdef WAN_FAILOVER_SUPPORTED
+   prepare_wfo_dns_dnat_rules(fp, AF_INET6);
+#endif
+
 #ifdef DNS_FAILOVER_SUPPORT
    /* Must precede other port-53 DNAT/REDIRECT rules (extender) to take effect */
    prepare_unbound_nat_rules(fp, IP_V6);

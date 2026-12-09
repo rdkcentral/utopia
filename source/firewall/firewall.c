@@ -12216,6 +12216,85 @@ int prepare_mape_rules(FILE *mangle_fp)
 }
 #endif
 
+#ifdef WAN_FAILOVER_SUPPORTED
+#define WFO_DNS_TARGET_FALLBACK "192.168.246.1"
+#define RESOLV_CONF_PATH        "/etc/resolv.conf"
+#define WFO_PROBE_FWMARK        0x4453U /* SO_MARK of DnsConntrackFailover probes; the HUB4 QoS mangle rules may OR bits into it */
+#define UNBOUND_MARKER_FILE     "/tmp/unbound-dns-failover.active" /* same path as the Unbound rules in firewall_lib.c */
+
+/*
+ *  Procedure     : prepare_wfo_dns_dnat_rules
+ *  Purpose       : while WAN failover is active and Unbound is running (marker file
+ *                  present), DNAT marked failover probes from the gateway to the
+ *                  resolv.conf nameservers of the given family to the WFO DNS target.
+ *                  Other gateway DNS is left to Unbound's REDIRECT. Writes nothing while
+ *                  Unbound is not running. Client DNS is handled by redirect_dns_to_extender().
+ *  Parameters    :
+ *    nat_fp         : An open file for nat subtables (iptables or ip6tables)
+ *    family         : AF_INET or AF_INET6
+ */
+void prepare_wfo_dns_dnat_rules(FILE *nat_fp, int family)
+{
+   FILE *resolv_fp;
+   char line[256];
+   char dest_ip[INET6_ADDRSTRLEN] = {0};
+   char ns[INET6_ADDRSTRLEN];
+   const char *proto[] = { "udp", "tcp" };
+   union { struct in_addr v4; struct in6_addr v6; } addr;
+   char *slash;
+   size_t i;
+
+   if (AF_INET != family && AF_INET6 != family)
+      return;
+   if (Get_Device_Mode() == EXTENDER_MODE || current_wan_ifname[0] == '\0')
+      return;
+#ifdef FEATURE_RDKB_CONFIGURABLE_WAN_INTERFACE
+   if (strcmp(current_wan_ifname, mesh_wan_ifname) != 0)
+#else
+   if (strcmp(current_wan_ifname, default_wan_ifname) == 0)
+#endif
+      return;
+
+   if (AF_INET == family)
+   {
+      sysevent_get(sysevent_fd, sysevent_token, REMOTEWAN_ROUTER_IP, dest_ip, sizeof(dest_ip));
+      if (inet_pton(AF_INET, dest_ip, &addr) != 1)
+         snprintf(dest_ip, sizeof(dest_ip), "%s", WFO_DNS_TARGET_FALLBACK);
+   }
+   else
+   {
+      sysevent_get(sysevent_fd, sysevent_token, REMOTEWAN_ROUTER_IPv6, dest_ip, sizeof(dest_ip));
+      slash = strchr(dest_ip, '/');
+      if (slash != NULL)
+         *slash = '\0';
+      if (inet_pton(AF_INET6, dest_ip, &addr) != 1)
+         return;
+   }
+
+   if (0 != access(UNBOUND_MARKER_FILE, F_OK))
+      return;
+
+   resolv_fp = fopen(RESOLV_CONF_PATH, "r");
+   if (NULL == resolv_fp)
+      return;
+
+   while (fgets(line, sizeof(line), resolv_fp) != NULL)
+   {
+      if (sscanf(line, "nameserver %45s", ns) != 1 || inet_pton(family, ns, &addr) != 1)
+         continue;
+
+      for (i = 0; i < sizeof(proto) / sizeof(proto[0]); i++)
+      {
+         fprintf(nat_fp, "-A OUTPUT -o %s -d %s -p %s -m mark --mark 0x%x/0x%x -m %s --dport 53 -j DNAT --to-destination %s\n",
+                 current_wan_ifname, ns, proto[i], WFO_PROBE_FWMARK, WFO_PROBE_FWMARK,
+                 proto[i], dest_ip);
+      }
+   }
+
+   fclose(resolv_fp);
+}
+#endif
+
 /*
  *  Procedure     : prepare_subtables
  *  Purpose       : prepare the iptables-restore file that establishes all
@@ -12425,6 +12504,10 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #if defined(_COSA_BCM_MIPS_)
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-in %s -j ACCEPT\n", emta_wan_ifname);
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-out %s -j ACCEPT\n", emta_wan_ifname);
+#endif
+
+#ifdef WAN_FAILOVER_SUPPORTED
+   prepare_wfo_dns_dnat_rules(nat_fp, AF_INET);
 #endif
 
 #ifdef DNS_FAILOVER_SUPPORT

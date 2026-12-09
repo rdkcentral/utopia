@@ -491,6 +491,18 @@ int prepare_unbound_nat_rules(FILE *nat_fp, ip_ver_t ver);
 int prepare_unbound_filter_rules(FILE *filter_fp, ip_ver_t ver);
 #endif /* DNS_FAILOVER_SUPPORT */
 
+#ifdef WAN_FAILOVER_SUPPORTED
+/**
+* @brief Prepare nat rules DNATing DNS (port 53) for the resolv.conf nameservers
+*        of the given family to the WFO DNS target while WAN failover is active.
+*
+* @param[in] nat_fp - Pointer to the FILE stream for writing nat table rules.
+* @param[in] family - AF_INET or AF_INET6.
+*
+*/
+void prepare_wfo_dns_dnat_rules(FILE *nat_fp, int family);
+#endif
+
 /**
 * @brief Apply parental control firewall rules.
 *
