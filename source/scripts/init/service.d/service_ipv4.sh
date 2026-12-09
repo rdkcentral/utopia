@@ -748,6 +748,15 @@ case "$1" in
         #INST=${1%-*}
         #INST=${INST#*_}
         LOWER=`sysevent get ${SERVICE_NAME}_${2}-lower`
+        
+        echo_t "IPV4_DBG: ipv4-up instance=$2"
+        if [ -z "$2" ] || [ "$2" = "NULL" ]; then
+           PRIMARY_INST=$(psmcli get dmsb.MultiLAN.PrimaryLAN_l3net)
+           echo_t "IPV4_DBG: recovered PRIMARY_INST=$PRIMARY_INST"
+           if [ -n "$PRIMARY_INST" ]; then
+              set -- "$1" "$PRIMARY_INST"
+            fi
+        fi
         if [ x = x$LOWER ]; then
             resync_instance $2
         else

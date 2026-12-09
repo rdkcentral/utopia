@@ -79,6 +79,16 @@ const char* SERVICE_CUSTOM_EVENTS[] = {
 
 void srv_register(void) {
    sm_register(SERVICE_NAME, SERVICE_DEFAULT_HANDLER, SERVICE_CUSTOM_EVENTS);
+   system("echo \"RDKB_SYSTEM_BOOT_UP_LOG : lan_handler registration complete\" >> /rdklogs/logs/Consolelog.txt.0");
+   /*
+     * Recover from race where pnm-status reached 'up'
+     * before lan_handler registration.
+     */
+    if (system("sh -c '[ \"$(sysevent get pnm-status)\" = \"up\" ] && "
+               "[ -z \"$(sysevent get primary_lan_l3net)\" ]'") == 0)
+    {
+        system("/etc/utopia/service.d/lan_handler.sh pnm-status up &");
+    }
 }
 #ifdef RDKB_EXTENDER_ENABLED
 void stop_service()

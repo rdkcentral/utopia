@@ -359,6 +359,11 @@ case "$1" in
    ;;
 
    pnm-status | bring-lan)
+    echo_t "Prashant: PAM_DBG: ENTERED bring-lan"
+    echo_t "Prashant: BRLAN_DBG: ENTER bring-lan event=$1 value=$2 uptime=$(cut -d. -f1 /proc/uptime)"
+    echo_t "Prashant: BRLAN_DBG: pnm-status=$(sysevent get pnm-status)"
+    echo_t "Prashant: BRLAN_DBG: lan_handler_async=$(sysevent get lan_handler_async)"
+    echo_t "Prashant: BRLAN_DBG: primary_lan_l3net=$(sysevent get primary_lan_l3net)"
 	if [ -e "/usr/bin/print_uptime" ]; then
             /usr/bin/print_uptime "Lan_init_start"
     fi
@@ -366,10 +371,15 @@ case "$1" in
 	if [ -e "/usr/bin/onboarding_log" ]; then
 	    /usr/bin/onboarding_log "Lan_init_start:$uptime"
 	fi
+    echo_t "Prashant: PAM_DBG: lan_handler_async='$(sysevent get lan_handler_async)'"
    	if [ x = x"`sysevent get lan_handler_async`" ]; then
+        echo_t "Prashant: PAM_DBG: ENTERED async-registration block"
         eval `psmcli get -e INST dmsb.MultiLAN.PrimaryLAN_l3net L2INST dmsb.MultiLAN.PrimaryLAN_l2net BRPORT dmsb.MultiLAN.PrimaryLAN_brport HSINST dmsb.MultiLAN.HomeSecurity_l3net`
-	echo_t "PAM_DBG: INST='$INST'"
-    echo_t "PAM_DBG: PSM value='$(psmcli get dmsb.MultiLAN.PrimaryLAN_l3net)'"
+    echo_t "Prashant: PAM_DBG: L2INST='$L2INST'"
+    echo_t "Prashant: PAM_DBG: BRPORT='$BRPORT'"
+    echo_t "Prashant: PAM_DBG: HSINST='$HSINST'"
+    echo_t "Prashant: PAM_DBG: INST='$INST'"
+    echo_t "Prashant: PAM_DBG: PSM value='$(psmcli get dmsb.MultiLAN.PrimaryLAN_l3net)'"
     if [ -z "$INST" ]
 	    then
 		echo_t "THE INSTANT=$INST"
@@ -508,6 +518,13 @@ case "$1" in
         syscfg_lanip=`syscfg get lan_ipaddr`
         syscfg_lansub=`syscfg get lan_netmask`
         LAN_INST=`sysevent get primary_lan_l3net`
+        if [ -z "$LAN_INST" ] || [ "$LAN_INST" = "NULL" ]; then
+           LAN_INST=$(psmcli get dmsb.MultiLAN.PrimaryLAN_l3net)
+        fi
+        if [ -z "$LAN_INST" ] || [ "$LAN_INST" = "NULL" ]; then
+          echo_t "Prashant: LAN restart aborted: primary L3 instance unavailable"
+          exit 1
+        fi
         eval "`psmcli get -e LAN_IP ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_IP LAN_SUB ${IPV4_NV_PREFIX}.${LAN_INST}.$IPV4_NV_SUBNET`"
 
         if [ x$syscfg_lanip != x$LAN_IP -o x$syscfg_lansub != x$LAN_SUB ]; then
