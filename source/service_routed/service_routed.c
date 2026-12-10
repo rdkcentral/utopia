@@ -145,6 +145,8 @@ struct serv_routed {
     bool        wan_ready;
 };
 
+#define MAX_INSTANCES 4
+
 #if defined (_CBR_PRODUCT_REQ_) || defined (_BWG_PRODUCT_REQ_) || defined (_CBR2_PRODUCT_REQ_) || defined (_ONESTACK_PRODUCT_REQ_)
 #ifdef _BWG_PRODUCT_REQ_
 #define LOG_FILE "/rdklogs/logs/ArmConsolelog.txt.0"
@@ -198,6 +200,26 @@ int gModeSwitched = NO_SWITCHING ;
 #define DEF_ULA_PREF_LEN 64
 #endif 
 
+STATIC int IsValidInterfaceName(const char *if_name, size_t length)
+{
+   size_t index;
+
+   if (length == 0 || length >= IFNAMSIZ)
+      return 0;
+
+   for (index = 0; index < length; index++)
+   {
+      if (!isalnum((unsigned char)if_name[index]) &&
+         if_name[index] != '.' && if_name[index] != '-' &&
+         if_name[index] != '_' && if_name[index] != '+' &&
+         if_name[index] != ':')
+      {
+         return 0;
+      }
+   }
+   return 1;
+}
+
 #ifdef RDKB_EXTENDER_ENABLED
 typedef enum DeviceMode {
     DEVICE_MODE_ROUTER = 0,
@@ -244,17 +266,25 @@ STATIC int fw_restart(struct serv_routed *sr)
 {
     char val[18] = {0};
     char wan_if[IFNAMSIZ];
+    int ret = 0;
 
     sysevent_get(sr->sefd, sr->setok, "parcon_nfq_status", val, sizeof(val));
     if (strcmp(val, "started") != 0) {
-        syscfg_get(NULL, "wan_physical_ifname", wan_if, sizeof(wan_if));
-
-        if (iface_get_hwaddr(wan_if, val, sizeof(val)) != 0)
-        {
-               return -1;
+	if (syscfg_get(NULL, "wan_physical_ifname",
+                       wan_if, sizeof(wan_if)) != 0 ||
+            wan_if[0] == '\0') {
+            ret = -1;
         }
-        v_secure_system("nfq_handler", "4", val);	
-        sysevent_set(sr->sefd, sr->setok, "parcon_nfq_status", "started", 0);
+        // RDKB-67330, firewall_High_017
+        else if (iface_get_hwaddr(wan_if, val, sizeof(val)) != 0) {
+            ret = -1;
+        }
+        else {
+            v_secure_system("((nfq_handler 4 %s &)&)", val);
+
+            sysevent_set(sr->sefd, sr->setok,
+                         "parcon_nfq_status", "started", 0);
+        }
     }
     printf("%s Triggering RDKB_FIREWALL_RESTART\n",__FUNCTION__);
     t2_event_d("SYS_SH_RDKB_FIREWALL_RESTART", 1);
@@ -444,6 +474,7 @@ STATIC int is_daemon_running(const char *pid_file, const char *prog)
     return 0;
 }
 
+// RDKB-67330, firewall_High_019
 #ifdef MULTILAN_FEATURE
 STATIC int get_active_lanif(int sefd, token_t setok, unsigned int *insts, unsigned int max_insts, unsigned int *num)
 {
@@ -475,7 +506,7 @@ STATIC int get_active_lanif(int sefd, token_t setok, unsigned int *insts, unsign
             if (i >= (int)max_insts) {
                   break;
             }
-	    insts[i++] = (unsigned int)atoi(p);
+            insts[i++] = (unsigned int)atoi(p);
         }
 
         p = strtok(NULL, " ");
@@ -502,6 +533,8 @@ STATIC int get_active_lanif(int sefd, token_t setok, unsigned int *insts, unsign
     return *num;
 }
 #else
+
+// RDKB-67330, firewall_High_019
 #if defined(CISCO_CONFIG_DHCPV6_PREFIX_DELEGATION) || defined(_ONESTACK_PRODUCT_REQ_)
 STATIC int get_active_lanif(int sefd, token_t setok, unsigned int *insts, unsigned int max_insts, unsigned int *num)
 {
@@ -526,9 +559,9 @@ STATIC int get_active_lanif(int sefd, token_t setok, unsigned int *insts, unsign
         sysevent_get(sefd, setok, buf, if_name, sizeof(if_name));
         if (if_name[0] != '\0' && strstr(lan_pd_if, if_name)) { /*active interface and need prefix delegation*/
             if (i >= (int)max_insts) {
-            break;
-        }
-	insts[i++] = (unsigned int)atoi(p);
+                break;
+            }
+            insts[i++] = (unsigned int)atoi(p);
         }
 
         p = strtok(NULL, " ");
@@ -554,7 +587,8 @@ STATIC int route_set(struct serv_routed *sr)
     char lan_if[32] = {0};
     int i;
 
-    get_active_lanif(sr->sefd, sr->setok, l2_insts, 4, &enabled_iface_num);
+    // RDKB-67330, firewall_High_019
+    get_active_lanif(sr->sefd, sr->setok, l2_insts, MAX_INSTANCES, &enabled_iface_num);
     for (i = 0; i < enabled_iface_num; i++) {
         snprintf(evt_name, sizeof(evt_name), "multinet_%d-name", l2_insts[i]);
         sysevent_get(sr->sefd, sr->setok, evt_name, lan_if, sizeof(lan_if));
@@ -644,8 +678,8 @@ while (retry_count < max_retries) {
         sleep(2); // Wait for 2 seconds before retrying
     }
 }
-
-    if (!IsValidInterfaceName(wanIface, sizeof(wanIface))) {
+    // RDKB-67330, firewall_High_018 
+    if (!IsValidInterfaceName(wanIface, strnlen(wanIface, sizeof(wanIface)))) {
         fprintf(logfptr, "Failed to get current_wan_ifname after max %d retries\n", max_retries);
         strncpy(wanIface, "wwan0", sizeof(wanIface) - 1); // default wan interface
     }
@@ -693,7 +727,8 @@ STATIC int route_unset(struct serv_routed *sr)
 {
     char wanIface[64] = {'\0'};
     sysevent_get(sr->sefd, sr->setok, "current_wan_ifname", wanIface, sizeof(wanIface));
-    if(!IsValidInterfaceName(wanIface, sizeof(wanIface))){
+    // RDKB-67330, firewall_High_018
+    if (!IsValidInterfaceName(wanIface, strnlen(wanIface, sizeof(wanIface)))) {
         /* CID fix : 334257*/
         strncpy(wanIface, "erouter0", sizeof(wanIface) - 1);
     }
@@ -711,7 +746,8 @@ STATIC int route_unset(struct serv_routed *sr)
     char lan_if[32] = {0};
     int i;
 
-    get_active_lanif(sr->sefd, sr->setok, l2_insts, 4, &enabled_iface_num);
+    // RDKB-67330, firewall_High_019
+    get_active_lanif(sr->sefd, sr->setok, l2_insts, MAX_INSTANCES, &enabled_iface_num);
     for (i = 0; i < enabled_iface_num; i++) {
         snprintf(evt_name, sizeof(evt_name), "multinet_%d-name", l2_insts[i]);
         sysevent_get(sr->sefd, sr->setok, evt_name, lan_if, sizeof(lan_if));
@@ -1194,9 +1230,9 @@ STATIC int gen_zebra_conf(int sefd, token_t setok)
     sysevent_get(sefd, setok, "wan-status", wan_st, sizeof(wan_st));
     syscfg_get(NULL, "last_erouter_mode", rtmod, sizeof(rtmod));
 
-
+    // RDKB-67330, firewall_High_019
 #if defined(MULTILAN_FEATURE) || defined(CISCO_CONFIG_DHCPV6_PREFIX_DELEGATION) || defined(_ONESTACK_PRODUCT_REQ_)
-    get_active_lanif(sefd, setok, l2_insts, 4, &enabled_iface_num);
+    get_active_lanif(sefd, setok, l2_insts, MAX_INSTANCES, &enabled_iface_num);
     #ifdef _ONESTACK_PRODUCT_REQ_
     if (isFeatureSupportedInCurrentMode(FEATURE_IPV6_DELEGATION))
     {
