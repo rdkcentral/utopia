@@ -13877,6 +13877,25 @@ static void prepare_idm_firewall(FILE * filter_fp)
 }
 #endif
 
+#if defined(_WNXL11BWL_PRODUCT_REQ_) || (defined(WAN_FAILOVER_SUPPORTED) && !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_))
+/* Redirects DNS (udp and tcp port 53) received on ifname to dest */
+static void add_dns_dnat_rules(FILE *nat_fp, const char *ifname, const char *dest)
+{
+   fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",ifname,dest);
+   fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",ifname,dest);
+}
+
+/* Loads the IoT interface name into iot_ifName, using iot_brname when it is l2sd0.106 */
+static void get_iot_ifname(void)
+{
+   memset(iot_ifName, 0, sizeof(iot_ifName));
+   syscfg_get(NULL, "iot_ifname", iot_ifName, sizeof(iot_ifName));
+   if( strstr( iot_ifName, "l2sd0.106")) {
+            syscfg_get( NULL, "iot_brname", iot_ifName, sizeof(iot_ifName));
+   }
+}
+#endif
+
 #if defined(_WNXL11BWL_PRODUCT_REQ_) 
 void get_iface_ipaddr_ula(const char* ifname,char* ipaddr, int max_ip_size)
 {
@@ -13914,6 +13933,23 @@ void get_iface_ipaddr_ula(const char* ifname,char* ipaddr, int max_ip_size)
 
 }
 
+/* Redirects DNS received on ifname to the address of ifname itself (IPv4 address or ULA) */
+static void proxy_dns_to_iface(FILE *nat_fp, int family, const char *ifname)
+{
+   char if_ipaddr[128] = {0};
+
+   if(family == AF_INET )
+      snprintf(if_ipaddr,sizeof(if_ipaddr),"%s",get_iface_ipaddr(ifname));
+   else if (family == AF_INET6)
+   {
+      get_iface_ipaddr_ula(ifname,if_ipaddr,sizeof(if_ipaddr));
+   }
+   if(if_ipaddr[0] != '\0')
+   {
+      add_dns_dnat_rules(nat_fp, ifname, if_ipaddr);
+   }
+}
+
 void  proxy_dns(FILE *nat_fp,int family)
 {
    if  ( (Get_Device_Mode() == ROUTER ) )
@@ -13922,7 +13958,6 @@ void  proxy_dns(FILE *nat_fp,int family)
       char net_resp[MAX_QUERY] = {0};     
       char inst_resp[MAX_QUERY] = {0};
       char iot_enabled[20];
-      char if_ipaddr[128] = {0};
 
       char* tok = NULL ;
       char* rest = NULL;
@@ -13948,19 +13983,7 @@ void  proxy_dns(FILE *nat_fp,int family)
 
                   if (net_resp[0] != '\0' && strlen(net_resp) != 0 )
                   {
-
-                        memset(if_ipaddr, 0, sizeof(if_ipaddr));
-                        if(family == AF_INET )
-                           snprintf(if_ipaddr,sizeof(if_ipaddr),"%s",get_iface_ipaddr(net_resp));
-                        else if (family == AF_INET6)
-                        {
-                           get_iface_ipaddr_ula(net_resp,if_ipaddr,sizeof(if_ipaddr));
-                        }
-                        if(if_ipaddr[0] != '\0')
-                        {
-                           fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",net_resp,if_ipaddr);
-                           fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",net_resp,if_ipaddr);
-                        }
+                        proxy_dns_to_iface(nat_fp, family, net_resp);
                   }    
             }   
          
@@ -13971,28 +13994,11 @@ void  proxy_dns(FILE *nat_fp,int family)
      
          if(0==strcmp("true",iot_enabled))
          {
-            memset(iot_ifName, 0, sizeof(iot_ifName));
-            syscfg_get(NULL, "iot_ifname", iot_ifName, sizeof(iot_ifName));
-            if( strstr( iot_ifName, "l2sd0.106")) {
-                     syscfg_get( NULL, "iot_brname", iot_ifName, sizeof(iot_ifName));
-            }
+            get_iot_ifname();
 
             if (iot_ifName[0] != '\0' && strlen(iot_ifName) != 0 )
             {
-               memset(if_ipaddr, 0, sizeof(if_ipaddr));
-               if(family == AF_INET )
-                  snprintf(if_ipaddr,sizeof(if_ipaddr),"%s",get_iface_ipaddr(iot_ifName));
-               else if (family == AF_INET6)
-               {
-                  get_iface_ipaddr_ula(iot_ifName,if_ipaddr,sizeof(if_ipaddr));
-               }
-
-               if(if_ipaddr[0] != '\0')
-               {
-                  fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,if_ipaddr);
-                  fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,if_ipaddr);           
-               }
-
+               proxy_dns_to_iface(nat_fp, family, iot_ifName);
             }
 
          }         
@@ -14068,8 +14074,7 @@ void  redirect_dns_to_extender(FILE *nat_fp,int family)
 
                   if (net_resp[0] != '\0' && strlen(net_resp) != 0 )
                   {
-                        fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",net_resp,token);
-                        fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",net_resp,token);
+                        add_dns_dnat_rules(nat_fp, net_resp, token);
                   }
 
                } while ((tok = strtok(NULL, " ")) != NULL);       
@@ -14080,21 +14085,15 @@ void  redirect_dns_to_extender(FILE *nat_fp,int family)
      
          if(0==strcmp("true",iot_enabled))
          {
-            memset(iot_ifName, 0, sizeof(iot_ifName));
-            syscfg_get(NULL, "iot_ifname", iot_ifName, sizeof(iot_ifName));
-            if( strstr( iot_ifName, "l2sd0.106")) {
-                     syscfg_get( NULL, "iot_brname", iot_ifName, sizeof(iot_ifName));
-            }
+            get_iot_ifname();
 
             if (iot_ifName[0] != '\0' && strlen(iot_ifName) != 0 )
             {
-               fprintf(nat_fp, "-A PREROUTING -i %s -p udp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,token);
-               fprintf(nat_fp, "-A PREROUTING -i %s -p tcp --dport 53 -j DNAT --to-destination %s\n",iot_ifName,token);  
+               add_dns_dnat_rules(nat_fp, iot_ifName, token);
             }
 
          }
-         fprintf(nat_fp, "-A PREROUTING -i br403 -p udp --dport 53 -j DNAT --to-destination %s\n",token);
-         fprintf(nat_fp, "-A PREROUTING -i br403 -p tcp --dport 53 -j DNAT --to-destination %s\n",token);  
+         add_dns_dnat_rules(nat_fp, "br403", token);
       }
 
     }
