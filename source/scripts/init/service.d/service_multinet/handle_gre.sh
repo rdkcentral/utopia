@@ -129,8 +129,21 @@ init_snooper_sysevents () {
     fi
 }
 
+# True when WAN failover is active (current WAN differs from the default WAN).
+# Empty values are treated as the default WAN.
+is_alternate_wan()
+{
+    DEF_WAN=`sysevent get wan_ifname`
+    CUR_WAN=`sysevent get current_wan_ifname`
+    [ -n "$DEF_WAN" ] && [ -n "$CUR_WAN" ] && [ "$DEF_WAN" != "$CUR_WAN" ]
+}
+
 read_greInst()
 {
+    if is_alternate_wan; then
+        echo_t "Alternate WAN $CUR_WAN is active, not starting hotspot bridges"
+        return
+    fi
 
        inst=1
        count=0
@@ -191,6 +204,10 @@ read_greInst()
 #args: remote endpoint, gre tunnel ifname
 create_tunnel () {
     echo "Creating tunnel... remote:$1"
+    if is_alternate_wan; then
+        echo_t "Alternate WAN $CUR_WAN is active, not creating tunnel"
+        return
+    fi
  if [ "$BOX_TYPE" = "XF3" ] ; then
     echo "read_tunnel_param $2"  
     while true 
