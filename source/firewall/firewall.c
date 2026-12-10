@@ -2772,8 +2772,13 @@ static int prepare_globals_from_configuration(void)
          pStr = NULL;
       }
       
-      strncpy(StaticIPSubnet[0].ip, current_wan_static_ipaddr, sizeof(StaticIPSubnet[0].ip));
-      strncpy(StaticIPSubnet[0].mask, current_wan_static_mask, sizeof(StaticIPSubnet[0].mask));
+      strncpy(StaticIPSubnet[0].ip, current_wan_static_ipaddr,
+        sizeof(StaticIPSubnet[0].ip) - 1);
+      StaticIPSubnet[0].ip[sizeof(StaticIPSubnet[0].ip) - 1] = '\0';
+
+      strncpy(StaticIPSubnet[0].mask, current_wan_static_mask,
+        sizeof(StaticIPSubnet[0].mask) - 1);
+      StaticIPSubnet[0].mask[sizeof(StaticIPSubnet[0].mask) - 1] = '\0';
       StaticIPSubnetNum = 1;
 
       unsigned int ts_asn_count = 0;
@@ -2806,7 +2811,9 @@ static int prepare_globals_from_configuration(void)
              }
              rc |= PSM_VALUE_GET_STRING(tmp, pStr) - CCSP_SUCCESS;
              if(rc == 0 && pStr != NULL){
-                strncpy(StaticIPSubnet[StaticIPSubnetNum].ip, pStr, sizeof(StaticIPSubnet[StaticIPSubnetNum].ip));
+                strncpy(StaticIPSubnet[StaticIPSubnetNum].ip, pStr,
+                sizeof(StaticIPSubnet[StaticIPSubnetNum].ip) - 1);
+                StaticIPSubnet[StaticIPSubnetNum].ip[sizeof(StaticIPSubnet[StaticIPSubnetNum].ip) - 1] = '\0';
                 Ansc_FreeMemory_Callback(pStr);
                 pStr = NULL;
              }
@@ -2817,7 +2824,9 @@ static int prepare_globals_from_configuration(void)
              }
              rc |= PSM_VALUE_GET_STRING(tmp, pStr) - CCSP_SUCCESS;
              if(rc == 0 && pStr != NULL){
-                strncpy(StaticIPSubnet[StaticIPSubnetNum].mask, pStr, sizeof(StaticIPSubnet[StaticIPSubnetNum].mask));
+                strncpy(StaticIPSubnet[StaticIPSubnetNum].mask, pStr,
+                sizeof(StaticIPSubnet[StaticIPSubnetNum].mask) - 1);
+                StaticIPSubnet[StaticIPSubnetNum].mask[sizeof(StaticIPSubnet[StaticIPSubnetNum].mask) - 1] = '\0';
                 Ansc_FreeMemory_Callback(pStr);
                 pStr = NULL;
              }
@@ -15475,26 +15484,32 @@ static int service_start ()
    prepare_ipv4_firewall(filename1);
 
    FIREWALL_DEBUG("iptables-restore for ipv4 starts\n");
+   FIREWALL_DEBUG("TIMING service_start: ipv4_restore_start\n");
 #ifdef _HUB4_PRODUCT_REQ_
    v_secure_system("iptables-restore -c  < /tmp/.ipt 2> /tmp/.ipv4table_error");
 #else
    v_secure_system("iptables-restore -w 10 -c  < /tmp/.ipt 2> /tmp/.ipv4table_error");
 #endif
    FIREWALL_DEBUG("iptables-restore for ipv4 ends\n");
+   FIREWALL_DEBUG("TIMING service_start: ipv4_restore_end\n");
 
    //if (!isFirewallEnabled) {
    //   unlink(filename1);
    //}
 
    /* ipv6 */
+   FIREWALL_DEBUG("TIMING service_start: ipv6_prepare_start\n");
    prepare_ipv6_firewall(filename2);
+   FIREWALL_DEBUG("TIMING service_start: ipv6_prepare_end\n");
    FIREWALL_DEBUG("iptables-restore for ipv6 starts\n");
+   FIREWALL_DEBUG("TIMING service_start: ipv6_restore_start\n");
 #ifdef _HUB4_PRODUCT_REQ_
    v_secure_system("ip6tables-restore < /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
 #else
    v_secure_system("ip6tables-restore -w 10 < /tmp/.ipt_v6 2> /tmp/.ipv6table_error");
 #endif
    FIREWALL_DEBUG("iptables-restore for ipv6 ends\n");
+   FIREWALL_DEBUG("TIMING service_start: ipv6_restore_end\n");
 
    #ifdef _PLATFORM_RASPBERRYPI_
        /* Apply Mac Filtering rules for RPI-Device */
@@ -15528,41 +15543,55 @@ static int service_start ()
       v_secure_system("sh /lib/rdk/iptables_container.sh");
    }
 
+   FIREWALL_DEBUG("TIMING service_start: before_ClearEstbConnection\n");
    ClearEstbConnection();
+   FIREWALL_DEBUG("TIMING service_start: after_ClearEstbConnection\n");
    /* start the other process as needed */
 #ifdef CONFIG_BUILD_TRIGGER
 #ifndef CONFIG_KERNEL_NF_TRIGGER_SUPPORT
    if (isTriggerMonitorRestartNeeded) {
+      FIREWALL_DEBUG("TIMING service_start: before_set_firewall_trigger_monitor-start\n");
       sysevent_set(sysevent_fd, sysevent_token, "firewall_trigger_monitor-start", NULL, 0);
+      FIREWALL_DEBUG("TIMING service_start: after_set_firewall_trigger_monitor-start\n");
    }
 #endif
 #endif
    if (isLanHostTracking) {
+      FIREWALL_DEBUG("TIMING service_start: before_set_firewall_newhost_monitor-start\n");
       sysevent_set(sysevent_fd, sysevent_token, "firewall_newhost_monitor-start", NULL, 0);
+      FIREWALL_DEBUG("TIMING service_start: after_set_firewall_newhost_monitor-start\n");
    }
 
    if (isCronRestartNeeded) {
+      FIREWALL_DEBUG("TIMING service_start: before_set_crond-restart\n");
       sysevent_set(sysevent_fd, sysevent_token, "crond-restart", "1", 0);
+      FIREWALL_DEBUG("TIMING service_start: after_set_crond-restart\n");
    }
    else {
       unlink(cron_file);
    }
 
    if(ppFlushNeeded == 1) {
+      FIREWALL_DEBUG("TIMING service_start: before_pp_flush\n");
 #if defined (INTEL_PUMA7)
        v_secure_system("conntrack -F");
 #else
        v_secure_system("echo flush_all_sessions > /proc/net/ti_pp");
 #endif
        sysevent_set(sysevent_fd, sysevent_token, "pp_flush", "0", 0);
+      FIREWALL_DEBUG("TIMING service_start: after_pp_flush\n");
    }
 
    /* If firewall is starting for the first time, we need to flush connection tracking */
    if (needs_flush) {
+      FIREWALL_DEBUG("TIMING service_start: before_conntrack_flush\n");
       v_secure_system("conntrack -F");
+      FIREWALL_DEBUG("TIMING service_start: after_conntrack_flush\n");
    }
 
+   FIREWALL_DEBUG("TIMING service_start: before_set_firewall-status_started\n");
    sysevent_set(sysevent_fd, sysevent_token, "firewall-status", "started", 0);
+   FIREWALL_DEBUG("TIMING service_start: after_set_firewall-status_started\n");
    ulogf(ULOG_FIREWALL, UL_INFO, "started %s service", service_name);
    FIREWALL_DEBUG("started %s service\n" COMMA service_name);
 //   pthread_mutex_unlock(&firewall_check);
