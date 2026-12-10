@@ -88,6 +88,7 @@ extern void get_device_props();
 extern void get_dateanduptime(char *buffer, int *uptime);
 #endif
 extern FILE* g_fArmConsoleLog; //Global file pointer declaration
+void remove_tsip_config();
 
 //=======================
 //service_ipv4.sh conversion
