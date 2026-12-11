@@ -60,6 +60,7 @@
 
 #define _NFQ_DEBUG_LEVEL 0
 #define PARCON_IP_PATH "/var/parcon/"
+#define TCP_MIN_HEADER_WORDS 5
 
 
 typedef int (*nfq_cb)(struct nfq_q_handle *, struct nfgenmsg *, struct nfq_data *, void *);
@@ -410,20 +411,46 @@ static int http_get_callback(struct nfq_q_handle *queueHandle, struct nfgenmsg *
         
 
         char *httpHdr = (char *)tcpHdr + tcpHdr->doff * 4;
+        //utopia-develop_High_004 and utopia-develop_High_005
+        char *payloadEnd = payload + len;
+
+        if (tcpHdr->doff < TCP_MIN_HEADER_WORDS || httpHdr < payload ||
+            httpHdr > payloadEnd || payloadEnd - httpHdr < strlen("GET")) {
+            ret = nfq_set_verdict(queueHandle, id, NF_ACCEPT, 0, NULL);
+            return ret;
+        }
 
         if(httpHdr[0] == 'G' && httpHdr[1] == 'E' && httpHdr[2] == 'T') {
+            char *urlStart = NULL;
+            for (char *cursor = httpHdr;
+                 payloadEnd - cursor >= strlen("Host:"); ++cursor) {
+                if (memcmp(cursor, "Host:", strlen("Host:")) == 0) {
+                    urlStart = cursor + strlen("Host:");
+                    while (urlStart < payloadEnd &&
+                           (*urlStart == ' ' || *urlStart == '\t')) {
+                        ++urlStart;
+                    }
+                    break;
+                }
+            }
+            if (urlStart == NULL || urlStart == payloadEnd) {
+                ret = nfq_set_verdict(queueHandle, id, NF_DROP, 0, NULL);
+                return ret;
+            }
 
-            while (*httpHdr != 'H' || *(httpHdr+1) != 'o'|| *(httpHdr+2) != 's'|| *(httpHdr+3) != 't')
-                httpHdr++;
+            char *urlEnd = memchr(urlStart, '\r', payloadEnd - urlStart);
+            size_t urlLen;
 
-            char *urlStart = httpHdr + strlen("Host: ");
-            char *urlEnd = urlStart;
-            int urlLen = 0;
+            if (urlEnd == NULL || urlEnd == urlStart) {
+                ret = nfq_set_verdict(queueHandle, id, NF_DROP, 0, NULL);
+                return ret;
+            }
 
-            while (*urlEnd != 0x0d || *(urlEnd+1) != 0x0a)
-                urlEnd++;
-
-            urlLen = urlEnd - urlStart;
+            urlLen = (size_t)(urlEnd - urlStart);
+            if (urlLen >= 256) {
+                ret = nfq_set_verdict(queueHandle, id, NF_DROP, 0, NULL);
+                return ret;
+            }
 
             char url[256];
             memcpy(url, urlStart, urlLen);
