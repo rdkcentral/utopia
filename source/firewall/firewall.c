@@ -12813,7 +12813,9 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(filter_fp, ":%s - [0:0]\n", "SNMP_FILTER");
    //Adding 10163 port to suport SNMPv3 SHA-256
    fprintf(filter_fp, "-A INPUT -p udp -m udp --match multiport --dports 10161,10163 -j SNMP_FILTER\n");
-
+#if defined(_XB10_PRODUCT_REQ_)
+   fprintf(filter_fp, "-I INPUT 1 -i brlan0 -p udp --dport 161 -j ACCEPT\n");
+#endif
    //DROP incoming New NTP packets on erouter interface
    fprintf(filter_fp, "-A INPUT -i %s -m state --state ESTABLISHED,RELATED -p udp --dport 123 -j ACCEPT \n", get_current_wan_ifname());
    fprintf(filter_fp, "-A INPUT -i %s  -m state --state NEW -p udp --dport 123 -j DROP \n",get_current_wan_ifname());
