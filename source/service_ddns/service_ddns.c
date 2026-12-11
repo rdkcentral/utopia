@@ -24,6 +24,7 @@
 #include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
@@ -471,11 +472,54 @@ static void urlencoder(char *d, char *s, size_t n)
     *d = 0;
 }
 
+static int run_curl(char *const args[])
+{
+    pid_t pid = fork();
+    int status;
+
+    if (pid == -1)
+    {
+        perror("fork");
+        return -1;
+    }
+
+    if (pid == 0)
+    {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull == -1 ||
+            dup2(devnull, STDOUT_FILENO) == -1 ||
+            dup2(devnull, STDERR_FILENO) == -1)
+        {
+            _exit(127);
+        }
+        if (devnull > STDERR_FILENO)
+            close(devnull);
+
+        execv("/usr/bin/curl", args);
+        _exit(127);
+    }
+
+    while (waitpid(pid, &status, 0) == -1)
+    {
+        if (errno != EINTR)
+        {
+            perror("waitpid");
+            return -1;
+        }
+    }
+
+    return status;
+}
+
 static int ddns_update_server(struct serv_ddns *sdd)
 {
     char buf[64];
     char command[572];
-    char *cmd;
+    char url[512];
+    char credentials[256];
+    char username_encoded[64 * 3];
+    char *curl_args[16];
+    int arg_count = 0;
     int ret;
     int fd;
     char client_password[64 * 3]; /* raw value from syscfg may expand upto 3x if URL encoded */
@@ -522,37 +566,80 @@ static int ddns_update_server(struct serv_ddns *sdd)
         urlencoder(client_password, sdd->client.password, sizeof(client_password));
     }
 
-    /* create the curl command to update IP address */
-    cmd = command;
-    sprintf(buf, "/var/tmp/ipupdate.%s", sdd->server.name);
-    cmd += sprintf(cmd, "/usr/bin/curl --interface erouter0 -o %s ", buf);
+    /* Build argv directly so configuration values are never interpreted by a shell. */
+    if (snprintf(buf, sizeof(buf), "/var/tmp/ipupdate.%s", sdd->server.name) >= sizeof(buf))
+        goto EXIT;
+
+    curl_args[arg_count++] = "/usr/bin/curl";
+    curl_args[arg_count++] = "--interface";
+    curl_args[arg_count++] = "erouter0";
+    curl_args[arg_count++] = "-o";
+    curl_args[arg_count++] = buf;
 
     if (sdd->server.array_index == CHANGEIP)
-        cmd += sprintf(cmd, "--url 'http://nic.changeip.com/nic/update?u=%s&p=%s&hostname=%s&ip=%s'", sdd->client.username, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr);
+    {
+        if (snprintf(url, sizeof(url), "http://nic.changeip.com/nic/update?u=%s&p=%s&hostname=%s&ip=%s",
+                     sdd->client.username, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr) >= sizeof(url))
+            goto EXIT;
+        curl_args[arg_count++] = "--url";
+        curl_args[arg_count++] = url;
+    }
     else if (sdd->server.array_index == NOIP)
     {
-        char username_encoded[64 * 3]; /* raw value from syscfg may expand upto 3x if URL encoded */
         urlencoder(username_encoded, sdd->client.username, sizeof(username_encoded));
-        cmd += sprintf(cmd, "--url 'http://%s:%s@dynupdate.no-ip.com/nic/update?hostname=%s&myip=%s'", username_encoded, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr);
+        if (snprintf(url, sizeof(url), "http://%s:%s@dynupdate.no-ip.com/nic/update?hostname=%s&myip=%s",
+                     username_encoded, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr) >= sizeof(url))
+            goto EXIT;
+        curl_args[arg_count++] = "--url";
+        curl_args[arg_count++] = url;
     }
     else if (sdd->server.array_index == DYNDNS)
-        cmd += sprintf(cmd, "--user %s:%s --url 'http://members.dyndns.org/nic/update?hostname=%s&myip=%s'", sdd->client.username, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr);
+    {
+        if (snprintf(credentials, sizeof(credentials), "%s:%s", sdd->client.username, client_password) >= sizeof(credentials) ||
+            snprintf(url, sizeof(url), "http://members.dyndns.org/nic/update?hostname=%s&myip=%s",
+                     sdd->hostname.name, sdd->wan_conf.wan_ipaddr) >= sizeof(url))
+            goto EXIT;
+        curl_args[arg_count++] = "--user";
+        curl_args[arg_count++] = credentials;
+        curl_args[arg_count++] = "--url";
+        curl_args[arg_count++] = url;
+    }
     else if (sdd->server.array_index == DUCKDNS)
-        cmd += sprintf(cmd, "-g --insecure --url 'https://www.duckdns.org/update?domains=%s&token=%s&ip=%s&verbose=true'", sdd->hostname.name, sdd->client.username, sdd->wan_conf.wan_ipaddr);
+    {
+        if (snprintf(url, sizeof(url), "https://www.duckdns.org/update?domains=%s&token=%s&ip=%s&verbose=true",
+                     sdd->hostname.name, sdd->client.username, sdd->wan_conf.wan_ipaddr) >= sizeof(url))
+            goto EXIT;
+        curl_args[arg_count++] = "-g";
+        curl_args[arg_count++] = "--insecure";
+        curl_args[arg_count++] = "--url";
+        curl_args[arg_count++] = url;
+    }
     else if (sdd->server.array_index == AFRAID)
-        cmd += sprintf(cmd, "--user %s:%s --insecure --url 'https://freedns.afraid.org/nic/update?hostname=%s&myip=%s'", sdd->client.username, client_password, sdd->hostname.name, sdd->wan_conf.wan_ipaddr);
+    {
+        if (snprintf(credentials, sizeof(credentials), "%s:%s", sdd->client.username, client_password) >= sizeof(credentials) ||
+            snprintf(url, sizeof(url), "https://freedns.afraid.org/nic/update?hostname=%s&myip=%s",
+                     sdd->hostname.name, sdd->wan_conf.wan_ipaddr) >= sizeof(url))
+            goto EXIT;
+        curl_args[arg_count++] = "--user";
+        curl_args[arg_count++] = credentials;
+        curl_args[arg_count++] = "--insecure";
+        curl_args[arg_count++] = "--url";
+        curl_args[arg_count++] = url;
+    }
     else
         goto EXIT;
 
-    cmd += sprintf(cmd, " --trace-ascii %s >/dev/null 2>&1", TRACE_FILE);
+    curl_args[arg_count++] = "--trace-ascii";
+    curl_args[arg_count++] = TRACE_FILE;
+    curl_args[arg_count] = NULL;
 
-    fprintf(stdout, "%s: command %s\n", __FUNCTION__, command);
+    fprintf(stdout, "%s: executing curl for service %s\n", __FUNCTION__, sdd->server.name);
 
     /* Remove output file, execute command + analyze result and
        set syscfg ddns_client_Lasterror / sysevent ddns_return_status here
        based on the error etc */
     unlink(buf);
-    ret = system(command);
+    ret = run_curl(curl_args);
     fprintf(stdout, "%s: curl status for service %s is %s\n", __FUNCTION__, sdd->server.name, (ret == 0) ? "succeeded" : "failed");
 
     if (ret == 0)
