@@ -18,6 +18,8 @@
 */
 
 #include "service_dhcp_mock.h"
+#include <ctype.h>
+#include <net/if.h>
 
 SyscfgMock *g_syscfgMock = NULL;
 SecureWrapperMock *g_securewrapperMock = NULL;
@@ -33,3 +35,21 @@ FileIOMock *g_fileIOMock = NULL;
 UserTimeMock *g_usertimeMock = NULL;
 TraceMock *g_traceMock = NULL;
 FileDescriptorMock *g_fdMock = NULL;
+
+extern "C" int IsValidInterfaceName(const char *if_name, size_t length)
+{
+    size_t index;
+
+    if (length == 0 || length >= IFNAMSIZ)
+        return 0;
+
+    for (index = 0; index < length; index++) {
+        if (!isalnum((unsigned char)if_name[index]) &&
+            if_name[index] != '.' && if_name[index] != '-' &&
+            if_name[index] != '_' && if_name[index] != '+' &&
+            if_name[index] != ':') {
+            return 0;
+        }
+    }
+    return 1;
+}

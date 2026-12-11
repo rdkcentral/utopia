@@ -203,6 +203,34 @@ isValidLANIP () {
    fi
 }
 
+#utopia-develop_High_007
+isValidIPv4 () {
+     printf '%s\n' "$1" | awk -F. 'NR != 1 || NF != 4 { exit 1 }
+         {
+             for (i = 1; i <= 4; i++)
+                 if ($i !~ /^[0-9][0-9]*$/ || $i > 255) exit 1
+         }'
+}
+
+isValidDNSList () (
+    [ -n "$1" ] || return 1
+    set -f
+    IFS=','
+    set -- $1
+    [ "$#" -gt 0 ] || return 1
+    for dns in "$@"; do
+        isValidIPv4 "$dns" >/dev/null || return 1
+    done
+)
+
+isValidLeaseTime () {
+    if printf '%s\n' "$1" | awk 'NR != 1 || $0 !~ /^([0-9]+[smhdw]?|infinite)$/ { invalid = 1 } END { exit invalid }'; then
+        echo 1
+    else
+        echo 0
+    fi
+}
+
 #--------------------------------------------------------------
 #  figure out the dhcp range to use
 #   The lan interface ip address
@@ -1581,6 +1609,7 @@ do_extra_pools () {
     # echo "Extra pools: $POOLS"
     
     for i in $POOLS; do 
+        expr "$i" : '^[0-9][0-9]*$' >/dev/null || continue
         #DNS_S1 ${DHCPS_POOL_NVPREFIX}.${i}.${DNS_S1_DM} DNS_S2 ${DHCPS_POOL_NVPREFIX}.${i}.${DNS_S2_DM} DNS_S3 ${DHCPS_POOL_NVPREFIX}.${i}.${DNS_S3_DM}
         ENABLED=`sysevent get "${SERVICE_NAME}"_"${i}"_enabled`
         if [ x"TRUE" != x"$ENABLED" ]; then
@@ -1615,19 +1644,26 @@ do_extra_pools () {
         fi
 
         IFNAME=`sysevent get ipv4_"${IPV4_INST}"-ifname`
-        
-       if [ x"$m_DHCP_START_ADDR" != "x" ] && [ x"$m_DHCP_END_ADDR" != "x" ]
-	then
-		echo "${PREFIX}interface=${IFNAME}" >> $LOCAL_DHCP_CONF
-		echo "${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}" >> $LOCAL_DHCP_CONF
-                echo "${PREFIX}""interface="${IFNAME} >> $LOCAL_DHCP_CONF_LAN
-                echo "${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}" >> $LOCAL_DHCP_CONF_LAN
-		echo_t "DHCP_SERVER : [BRLAN1] ${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}"
-	fi
 
-	   	if [ "1" == "$NAMESERVERENABLED" ] && [ -n "$WAN_DHCP_NS" ]; then
-			echo "${PREFIX}""dhcp-option=${IFNAME},6,$WAN_DHCP_NS" >> $LOCAL_DHCP_CONF
-		fi
+        if ! isValidIPv4 "$m_DHCP_START_ADDR" ||
+           ! isValidIPv4 "$m_DHCP_END_ADDR" ||
+           ! expr "$m_LAN_SUBNET" : '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' >/dev/null ||
+           [ "`isValidSubnetMask "$m_LAN_SUBNET"`" != "1" ] ||
+           [ "`isValidLeaseTime "$m_DHCP_LEASE_TIME"`" != "1" ] ||
+           ! expr "$IFNAME" : '^[A-Za-z0-9_.+:-][A-Za-z0-9_.+:-]*$' >/dev/null; then
+            echo_t "DHCP_SERVER : Invalid configuration for pool $i"
+            continue
+        fi
+
+        echo "${PREFIX}interface=${IFNAME}" >> $LOCAL_DHCP_CONF
+        echo "${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}" >> $LOCAL_DHCP_CONF
+        echo "${PREFIX}""interface="${IFNAME} >> $LOCAL_DHCP_CONF_LAN
+	echo "${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}" >> $LOCAL_DHCP_CONF_LAN
+	echo_t "DHCP_SERVER : [BRLAN1] ${PREFIX}""dhcp-range=set:$i,${m_DHCP_START_ADDR},${m_DHCP_END_ADDR},$m_LAN_SUBNET,${m_DHCP_LEASE_TIME}"
+
+        if [ "1" == "$NAMESERVERENABLED" ] && isValidDNSList "$WAN_DHCP_NS"; then
+            echo "${PREFIX}""dhcp-option=${IFNAME},6,$WAN_DHCP_NS" >> $LOCAL_DHCP_CONF
+        fi
     done
 }
 
