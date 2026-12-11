@@ -307,17 +307,24 @@ static int msg_receive_internal (int fd, char *replymsg, unsigned int *replymsg_
      *who           = htonl(msg_hdr.sender_token);
    }
 
-   // Now we can figure out how many bytes are in the rest of the message
-   // The msg footer was added by the transport layer send routing but does not appear in the msg_hdr.mbyte count
-   int expected_bytes = ntohl(msg_hdr.mbytes) + sizeof(se_msg_footer) - recv_bytes;
-   // The transport footer occupies the last bytes
-   unsigned int msg_footer_offset = expected_bytes - sizeof(se_msg_footer);
+   // The msg footer is added by the transport layer and is not included in mbytes.
+   uint32_t message_bytes = ntohl(msg_hdr.mbytes);
+   if (message_bytes < sizeof(se_msg_hdr) ||
+       message_bytes - sizeof(se_msg_hdr) > SE_MAX_MSG_DATA_SIZE) {
+     *replymsg_size = 0;
+     *who           = TOKEN_NULL;
+     return(SE_MSG_NONE);
+   }
+
+   size_t expected_bytes = (size_t)(message_bytes - sizeof(se_msg_hdr)) + sizeof(se_msg_footer);
+   size_t msg_footer_offset = expected_bytes - sizeof(se_msg_footer);
 
    // if there is not enough room in the reply buffer for the message, then get rid of the message
-   if (expected_bytes > (int) *replymsg_size) {
+   if (expected_bytes > (size_t)*replymsg_size) {
      se_buffer junk;
-     int  read_bytes;
-     while (0 < expected_bytes) {
+     size_t bytes_remaining = expected_bytes;
+     ssize_t read_bytes;
+     while (0 < bytes_remaining) {
         read_bytes = read(fd, junk, sizeof(junk));
 
         if ( -1 == read_bytes && EAGAIN != errno && EWOULDBLOCK != errno && EINTR != errno) {
@@ -330,9 +337,9 @@ static int msg_receive_internal (int fd, char *replymsg, unsigned int *replymsg_
         }
 
         if (0 == read_bytes) {
-           expected_bytes = 0;
+           bytes_remaining = 0;
         } else {
-           expected_bytes -= read_bytes;
+           bytes_remaining -= (size_t)read_bytes;
         }
       }
      *replymsg_size = 0;
@@ -341,10 +348,11 @@ static int msg_receive_internal (int fd, char *replymsg, unsigned int *replymsg_
    }
 
    // everything appears to be ok, so read in the rest of the message
-   int  read_bytes;
-   int  current_byte = 0;
-   while (0 < expected_bytes) {
-     read_bytes = read(fd, replymsg+current_byte, expected_bytes);
+   size_t bytes_remaining = expected_bytes;
+   size_t current_byte = 0;
+   ssize_t read_bytes;
+   while (0 < bytes_remaining) {
+     read_bytes = read(fd, replymsg + current_byte, bytes_remaining);
      if (-1 == read_bytes && EAGAIN != errno && EWOULDBLOCK != errno && EINTR != errno) {
         *error         = errno;
         *replymsg_size = 0;
@@ -355,10 +363,10 @@ static int msg_receive_internal (int fd, char *replymsg, unsigned int *replymsg_
      }
 
      if (0 == read_bytes) {
-        expected_bytes = 0;
+        bytes_remaining = 0;
      } else {
-        expected_bytes -= read_bytes;
-        current_byte   += read_bytes;
+        bytes_remaining -= (size_t)read_bytes;
+        current_byte    += (size_t)read_bytes;
      }
    }
 
