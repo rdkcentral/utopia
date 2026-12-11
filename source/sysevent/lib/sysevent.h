@@ -1356,16 +1356,14 @@ int sysevent_getnotification (const int fd, const token_t token, char *namebuf, 
 int sysevent_getnotification_data (const int fd, const token_t token, char *namebuf, int *namebytes, char *valbuf, int *valbytes, async_id_t *async_id);
 
 /**
- * @brief Requests the daemon to dump all data elements to a file.
- *
- * Tell daemon to show all data elements
+ * @brief Requests a data-element dump to the daemon's fixed diagnostic file.
  *
  * @param[in] fd The connection file descriptor
  * @param[in] token The server-provided opaque token
- * @param[in] file Null-terminated string containing the file path to write to
+ * @param[in] file Legacy parameter; the daemon ignores this path
  *
  * @return The status of the operation.
- * @retval 0 Success - show request sent
+ * @retval 0 Request sent successfully
  * @retval Non-zero Other error occurred
  */
 int sysevent_show (const int fd, const token_t token, const char *file);
