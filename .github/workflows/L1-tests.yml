@@ -3,10 +3,21 @@ name: Unit tests
 on:
   pull_request:
     branches: [ develop ]
+  push:
+    # POC: feature/l1_ut_compare_poc acts as the baseline branch until this is merged; then keep only develop.
+    branches: [ develop, feature/l1_ut_compare_poc ]
 
 env:
   AUTOMATICS_UNAME: ${{ secrets.AUTOMATICS_UNAME }}
   AUTOMATICS_PASSCODE: ${{ secrets.AUTOMATICS_PASSCODE }}
+  # Branch whose latest push run provides the baseline results. POC value; set to develop when merged.
+  BASELINE_BRANCH: feature/l1_ut_compare_poc
+  SUMMARY_ARTIFACT: l1-unit-test-summary
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
 
 jobs:
   execute-unit-tests-on-pr:
@@ -17,13 +28,123 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7.0.1
+        with:
+          # PR runs check out the merge commit; its first parent is the base, so HEAD^1..HEAD is the PR change.
+          fetch-depth: 2
 
       - name: Run unit tests
-        run: sh -c source/test/run_ut.sh
+        id: ut
+        shell: bash
+        run: |
+          set -o pipefail
+          source/test/run_ut.sh 2>&1 | tee ut_output.log
+
+      - name: Summarize unit test results
+        if: always()
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          DIFF_BASE=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then DIFF_BASE="HEAD^1"; fi
+          python3 .github/scripts/l1_summary.py \
+            --diff-base "$DIFF_BASE" \
+            --ut-outcome "${{ steps.ut.outcome }}" \
+            --coverage coverage.info \
+            --reports /tmp/Gtest_Report \
+            --log ut_output.log \
+            --sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --ref "${{ github.head_ref || github.ref_name }}" \
+            --output l1_summary.json
+
+      - name: Upload unit test summary
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.SUMMARY_ARTIFACT }}
+          path: l1_summary.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Find baseline run
+        id: baseline
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'L1-tests.yml',
+              branch: process.env.BASELINE_BRANCH,
+              event: 'push',
+              status: 'completed',
+              per_page: 20,
+            }, (response, done) => { done(); return response.data; });
+            for (const run of runs) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: run.id,
+                name: process.env.SUMMARY_ARTIFACT,
+              });
+              if (data.artifacts.some(a => !a.expired)) {
+                core.setOutput('run_id', String(run.id));
+                core.setOutput('run_url', run.html_url);
+                return;
+              }
+            }
+            core.notice(`No baseline artifact found on ${process.env.BASELINE_BRANCH}`);
+
+      - name: Download baseline summary
+        if: always() && steps.baseline.outputs.run_id != ''
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ env.SUMMARY_ARTIFACT }}
+          path: baseline
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.baseline.outputs.run_id }}
+
+      - name: Compare with baseline
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          python3 .github/scripts/l1_compare.py \
+            --base baseline/l1_summary.json \
+            --head l1_summary.json \
+            --base-run-url "${{ steps.baseline.outputs.run_url }}" \
+            --head-run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --output l1_compare.md
+          cat l1_compare.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment comparison on PR
+        if: always() && github.event_name == 'pull_request'
+        # PRs from forks get a read-only token; the report is still in the job summary.
+        continue-on-error: true
+        uses: actions/github-script@v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('l1_compare.md', 'utf8');
+            const marker = '<!-- l1-unit-test-compare -->';
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner, repo: context.repo.repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number, body,
+              });
+            }
 
       - name: Upload test results to automatic test result management system
-        if: github.repository_owner == 'rdkcentral'
+        if: github.repository_owner == 'rdkcentral' && github.event_name == 'pull_request'
         run: |
           git config --global --add safe.directory `pwd`
           gtest-json-result-push.py /tmp/Gtest_Report https://rdkeorchestrationservice.apps.cloud.comcast.net/rdke_orchestration_api/push_unit_test_results `pwd`
