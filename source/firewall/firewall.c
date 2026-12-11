@@ -6496,6 +6496,24 @@ static int do_mgmt_override(FILE *nat_fp)
    return(0);
 }
 
+#define REMOTE_ACCESS_SRC_LEN (64 + 64 + 40)
+
+/*
+ *  Source filters and output files shared by the remote access rules that
+ *  do_remote_access_control() emits for one address family.
+ */
+typedef struct
+{
+    FILE *filter_fp;
+    FILE *nat_fp;
+    int family;
+    const char *srcaddr;
+    char (*iprangeAddr)[REMOTE_ACCESS_SRC_LEN];
+    unsigned long count;
+    unsigned char srcany;
+    unsigned char validEntry;
+} remote_access_ctx_t;
+
 /*
  *  Procedure     : remote_access_set_proto
  *  Purpose       : allow or deny remote access
@@ -6554,6 +6572,41 @@ static int remote_access_set_proto(FILE *filt_fp, FILE *nat_fp, const char *port
       }
     }
     return 0;
+}
+
+/*
+ *  Procedure     : remote_access_allow_ip_ranges
+ *  Purpose       : add one remote access rule per configured IPv4 source
+ *                  range (mgmt_wan_iprange_*), when access is not open to
+ *                  any source
+ *  Parameters    :
+ *     ctx        : remote access state
+ *     port       : destination port
+ *     interface  : ingress interface
+ */
+static void remote_access_allow_ip_ranges(const remote_access_ctx_t *ctx, const char *port, const char *interface)
+{
+    unsigned long i;
+
+    for (i = 0; i < ctx->count && ctx->family == AF_INET && ctx->srcany == 0; i++)
+        remote_access_set_proto(ctx->filter_fp, ctx->nat_fp, port, ctx->iprangeAddr[i], ctx->family, interface);
+}
+
+/*
+ *  Procedure     : remote_access_allow
+ *  Purpose       : add the remote access rule for the configured source
+ *                  address when it is valid, then the IPv4 source range rules
+ *  Parameters    :
+ *     ctx        : remote access state
+ *     port       : destination port
+ *     interface  : ingress interface
+ */
+static void remote_access_allow(const remote_access_ctx_t *ctx, const char *port, const char *interface)
+{
+    if (ctx->validEntry)
+        remote_access_set_proto(ctx->filter_fp, ctx->nat_fp, port, ctx->srcaddr, ctx->family, interface);
+
+    remote_access_allow_ip_ranges(ctx, port, interface);
 }
 int wan_lan_webui_attack(FILE *fp, const char *interface)
 {
@@ -6689,8 +6742,9 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
 {
     int rc, ret;
     char query[MAX_QUERY], tmpQuery[MAX_QUERY];
-    char srcaddr[64 + 64 + 40];
-    char iprangeAddr[REMOTE_ACCESS_IP_RANGE_MAX_RULE][64 + 64 + 40];
+    char srcaddr[REMOTE_ACCESS_SRC_LEN];
+    char iprangeAddr[REMOTE_ACCESS_IP_RANGE_MAX_RULE][REMOTE_ACCESS_SRC_LEN];
+    remote_access_ctx_t ctx;
     unsigned long count, i;
     char countStr[16];
     char startip[64];
@@ -6814,6 +6868,15 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
        validEntry = 1;
    }
 
+   ctx.filter_fp = filter_fp;
+   ctx.nat_fp = nat_fp;
+   ctx.family = family;
+   ctx.srcaddr = srcaddr;
+   ctx.iprangeAddr = iprangeAddr;
+   ctx.count = count;
+   ctx.srcany = srcany;
+   ctx.validEntry = validEntry;
+
    /* HTTP access */
    // CM-IP: wan0
 #if defined(CONFIG_CCSP_CM_IP_WEBACCESS)
@@ -6827,11 +6890,7 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
 #else
    if (0 == sysevent_get(sysevent_fd, sysevent_token, "cm_ip_webaccess", cm_ip_webaccess, sizeof(cm_ip_webaccess))) {
        if(cm_ip_webaccess[0]!='\0' && strcmp(cm_ip_webaccess, "1")==0) {
-           if(validEntry)
-               remote_access_set_proto(filter_fp, nat_fp, "80", srcaddr, family, ecm_wan_ifname);
-
-           for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-               remote_access_set_proto(filter_fp, nat_fp, "80", iprangeAddr[i], family, ecm_wan_ifname);
+           remote_access_allow(&ctx, "80", ecm_wan_ifname);
        }
    }
 #endif
@@ -6861,29 +6920,21 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
    if (rc == 0 && atoi(query) == 1)
    {
        // allows remote GUI access on erouter0 interface
-       if(validEntry) {
-           remote_access_set_proto(filter_fp, nat_fp, httpport, srcaddr, family, current_wan_ifname);
+       // IPv4 source ranges are never used for IPv6, so the EPON brlan0 rule keeps its place
+       remote_access_allow(&ctx, httpport, current_wan_ifname);
 #if defined(_ENABLE_EPON_SUPPORT_)
-           if (family == AF_INET6) {
-               // Remote Management on EPON products IPV6 wan management is only on brlan0, not erouter0
-               remote_access_set_proto(filter_fp, nat_fp, httpport, srcaddr, family, lan_ifname);
-           }
-#endif
+       if (validEntry && family == AF_INET6) {
+           // Remote Management on EPON products IPV6 wan management is only on brlan0, not erouter0
+           remote_access_set_proto(filter_fp, nat_fp, httpport, srcaddr, family, lan_ifname);
        }
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, httpport, iprangeAddr[i], family, current_wan_ifname);
+#endif
    }
 #else
    rc = syscfg_get(NULL, "mgmt_wan_httpport", httpport, sizeof(httpport));
    if(rc == 0) {
        if (0 == sysevent_get(sysevent_fd, sysevent_token, "rg_ip_webaccess", rg_ip_webaccess, sizeof(rg_ip_webaccess))) {
            if(rg_ip_webaccess[0]!='\0' && strcmp(rg_ip_webaccess, "1")==0) {
-              if(validEntry)
-                  remote_access_set_proto(filter_fp, nat_fp, httpport, srcaddr, family, current_wan_ifname);
-
-              for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-                  remote_access_set_proto(filter_fp, nat_fp, httpport, iprangeAddr[i], family, current_wan_ifname);
+              remote_access_allow(&ctx, httpport, current_wan_ifname);
            }
        }
    }   
@@ -6902,11 +6953,7 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
 #else
    if (0 == sysevent_get(sysevent_fd, sysevent_token, "cm_ip_webaccess", cm_ip_webaccess, sizeof(cm_ip_webaccess))) {
        if(cm_ip_webaccess[0]!='\0' && strcmp(cm_ip_webaccess, "1")==0) {
-           if(validEntry)
-               remote_access_set_proto(filter_fp, nat_fp, "443", srcaddr, family, ecm_wan_ifname);
-
-           for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-               remote_access_set_proto(filter_fp, nat_fp, "443", iprangeAddr[i], family, ecm_wan_ifname);
+           remote_access_allow(&ctx, "443", ecm_wan_ifname);
        }
    }
 #endif
@@ -6918,29 +6965,21 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
    if (rc == 0 && atoi(query) == 1)
    {
 
-       if(validEntry) {
-           remote_access_set_proto(filter_fp, nat_fp, httpsport, srcaddr, family, current_wan_ifname);
+       // IPv4 source ranges are never used for IPv6, so the EPON brlan0 rule keeps its place
+       remote_access_allow(&ctx, httpsport, current_wan_ifname);
 #if defined(_ENABLE_EPON_SUPPORT_)
-           if (family == AF_INET6) {
-               // Remote Management on EPON products IPV6 wan management is only on brlan0, not erouter0
-               remote_access_set_proto(filter_fp, nat_fp, httpsport, srcaddr, family, lan_ifname);
-           }
-#endif
+       if (validEntry && family == AF_INET6) {
+           // Remote Management on EPON products IPV6 wan management is only on brlan0, not erouter0
+           remote_access_set_proto(filter_fp, nat_fp, httpsport, srcaddr, family, lan_ifname);
        }
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, httpsport, iprangeAddr[i], family, current_wan_ifname);
+#endif
    }
 #else
    rc = syscfg_get(NULL, "mgmt_wan_httpsport", httpsport, sizeof(httpsport));
    if(rc == 0) {
        if (0 == sysevent_get(sysevent_fd, sysevent_token, "rg_ip_webaccess", rg_ip_webaccess, sizeof(rg_ip_webaccess))) {
            if(rg_ip_webaccess[0]!='\0' && strcmp(rg_ip_webaccess, "1")==0) {
-              if(validEntry)
-                  remote_access_set_proto(filter_fp, nat_fp, httpsport, srcaddr, family, current_wan_ifname);
-
-              for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-                  remote_access_set_proto(filter_fp, nat_fp, httpsport, iprangeAddr[i], family, current_wan_ifname);
+              remote_access_allow(&ctx, httpsport, current_wan_ifname);
            }
        }
    }  
@@ -6960,21 +6999,15 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
    rc = syscfg_get(NULL, "mgmt_wan_sshaccess", query, sizeof(query));
    rc |= syscfg_get(NULL, "mgmt_wan_sshport", port, sizeof(port));
    if (rc == 0 && atoi(query) == 1) {
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, port, iprangeAddr[i], family, ecm_wan_ifname);
-      
+       // eCM SSH is opened for the IPv4 source ranges only
+       remote_access_allow_ip_ranges(&ctx, port, ecm_wan_ifname);
    }
 
    /* eCM Telnet access */
    rc = syscfg_get(NULL, "mgmt_wan_telnetaccess", query, sizeof(query));
    rc |= syscfg_get(NULL, "mgmt_wan_telnetport", port, sizeof(port));
    if (rc == 0 && atoi(query) == 1) {
-       if(validEntry)
-           remote_access_set_proto(filter_fp, nat_fp, port, srcaddr, family, ecm_wan_ifname);
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, port, iprangeAddr[i], family, ecm_wan_ifname);
+       remote_access_allow(&ctx, port, ecm_wan_ifname);
    }
 
 #if !defined (NO_MTA_FEATURE_SUPPORT)
@@ -6982,22 +7015,14 @@ int do_remote_access_control(FILE *nat_fp, FILE *filter_fp, int family)
    rc = syscfg_get(NULL, "mgmt_mta_sshaccess", query, sizeof(query));
    rc |= syscfg_get(NULL, "mgmt_wan_sshport", port, sizeof(port));
    if (rc == 0 && atoi(query) == 1) {
-       if(validEntry)
-           remote_access_set_proto(filter_fp, nat_fp, port, srcaddr, family, emta_wan_ifname);
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, port, iprangeAddr[i], family, emta_wan_ifname);
+       remote_access_allow(&ctx, port, emta_wan_ifname);
    }
 
    /* eMTA Telnet access */
    rc = syscfg_get(NULL, "mgmt_mta_telnetaccess", query, sizeof(query));
    rc |= syscfg_get(NULL, "mgmt_wan_telnetport", port, sizeof(port));
    if (rc == 0 && atoi(query) == 1) {
-       if(validEntry)
-           remote_access_set_proto(filter_fp, nat_fp, port, srcaddr, family, emta_wan_ifname);
-
-       for(i = 0; i < count && family == AF_INET && srcany == 0; i++)
-           remote_access_set_proto(filter_fp, nat_fp, port, iprangeAddr[i], family, emta_wan_ifname);
+       remote_access_allow(&ctx, port, emta_wan_ifname);
    }
 #endif
 
