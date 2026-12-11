@@ -98,34 +98,7 @@ def render(base, head, base_run_url, head_run_url):
     still_failing = sorted(head_failed & base_failed)
     added = sorted(head_all - base_all)
     removed = sorted(base_all - head_all)
-    new_crashes = sorted(set(head.get("crashed_binaries", [])) - set(base.get("crashed_binaries", [])))
-
-    findings = []
-    if hl and bl and hl["pct"] < bl["pct"]:
-        findings.append(f'🔴 Line coverage dropped from {bl["pct"]:.1f}% to {hl["pct"]:.1f}%.')
-    if hf and bf and hf["pct"] < bf["pct"]:
-        findings.append(f'🔴 Function coverage dropped from {bf["pct"]:.1f}% to {hf["pct"]:.1f}%.')
-    if new_failures:
-        findings.append(f"🔴 {len(new_failures)} test(s) fail in this PR but pass (or don't exist) on develop.")
-    if new_crashes:
-        findings.append(f"🔴 {len(new_crashes)} test binary(ies) crashed in this PR but not on develop.")
-    if removed:
-        findings.append(f"🟠 {len(removed)} test(s) that ran on develop did not run in this PR.")
-    if fixed:
-        findings.append(f"🟢 {len(fixed)} test(s) that fail on develop now pass.")
-    if added:
-        findings.append(f"🟢 {len(added)} new test(s) added.")
-    if hl and bl and hl["pct"] > bl["pct"]:
-        findings.append(f'🟢 Line coverage improved from {bl["pct"]:.1f}% to {hl["pct"]:.1f}%.')
-    if not findings:
-        findings.append("⚪ No change in coverage or test results compared to develop.")
-
-    out += ["### Findings"] + [f"- {f}" for f in findings] + [""]
     out += [f"### Newly failing tests ({len(new_failures)})", bullet_list(new_failures), ""]
-    out += [f"### All failed tests in this PR ({len(head['failed_tests'])})", bullet_list(head["failed_tests"]), ""]
-    if still_failing:
-        out += [f"<details><summary>Already failing on develop ({len(still_failing)})</summary>", "",
-                bullet_list(still_failing), "", "</details>", ""]
     if fixed:
         out += [f"<details><summary>Fixed in this PR ({len(fixed)})</summary>", "", bullet_list(fixed), "", "</details>", ""]
     if added:
@@ -133,8 +106,6 @@ def render(base, head, base_run_url, head_run_url):
     if removed:
         out += [f"<details><summary>Tests not run in this PR ({len(removed)})</summary>", "", bullet_list(removed),
                 "", "</details>", ""]
-    if head.get("crashed_binaries"):
-        out += ["### Crashed test binaries in this PR", bullet_list(head["crashed_binaries"]), ""]
     return "\n".join(out), new_failures
 
 
