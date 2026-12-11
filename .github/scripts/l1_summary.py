@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 
 
 def parse_coverage(path):
@@ -67,6 +68,102 @@ def parse_crashes(log_path):
     return crashed
 
 
+SOURCE_EXT = (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp")
+
+
+def changed_lines(base_sha, head_sha):
+    """Return {relative_path: set(line numbers)} of lines added/modified in the PR (non-test sources)."""
+    out = subprocess.run(["git", "diff", "--unified=0", "--no-color", base_sha, head_sha],
+                         capture_output=True, text=True, check=True).stdout
+    changes, path = {}, None
+    for line in out.splitlines():
+        if line.startswith("+++ "):
+            p = line[4:]
+            path = p[2:] if p.startswith("b/") else None
+            if path and (not path.endswith(SOURCE_EXT) or path.startswith("source/test/")):
+                path = None
+        elif path and line.startswith("@@"):
+            m = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            start, count = int(m.group(1)), int(m.group(2) or 1)
+            if count:
+                changes.setdefault(path, set()).update(range(start, start + count))
+    return changes
+
+
+def parse_tracefile(path):
+    """Return {source_path: {"lines": {line: hits}, "functions": [(start, end_or_None, name, hits)]}}."""
+    files, cur = {}, None
+    if not os.path.isfile(path):
+        return files
+    fn_hits = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if line.startswith("SF:"):
+                cur = {"lines": {}, "fn": []}
+                fn_hits = {}
+                files[line[3:]] = cur
+            elif cur is None:
+                continue
+            elif line.startswith("DA:"):
+                parts = line[3:].split(",")
+                cur["lines"][int(parts[0])] = cur["lines"].get(int(parts[0]), 0) + int(float(parts[1]))
+            elif line.startswith("FN:"):
+                parts = line[3:].split(",")
+                if len(parts) >= 3 and parts[1].isdigit():
+                    cur["fn"].append([int(parts[0]), int(parts[1]), ",".join(parts[2:])])
+                else:
+                    cur["fn"].append([int(parts[0]), None, ",".join(parts[1:])])
+            elif line.startswith("FNDA:"):
+                cnt, name = line[5:].split(",", 1)
+                fn_hits[name] = fn_hits.get(name, 0) + int(float(cnt))
+                cur["fn_hits"] = fn_hits
+    for data in files.values():
+        hits = data.pop("fn_hits", {})
+        fns = sorted(data.pop("fn"), key=lambda x: x[0])
+        out = []
+        for i, (start, end, name) in enumerate(fns):
+            if end is None:
+                end = fns[i + 1][0] - 1 if i + 1 < len(fns) else 10 ** 9
+            out.append((start, end, name, hits.get(name, 0)))
+        data["functions"] = out
+    return files
+
+
+def pr_change_coverage(trace_path, base_sha, head_sha):
+    changes = changed_lines(base_sha, head_sha)
+    trace = parse_tracefile(trace_path)
+    result = {"files": [], "lines": {"hit": 0, "total": 0}, "functions": {"hit": 0, "total": 0},
+              "not_in_coverage": []}
+    for rel, lines in sorted(changes.items()):
+        match = next((d for sf, d in trace.items() if sf.endswith("/" + rel) or sf == rel), None)
+        if match is None:
+            if not rel.endswith((".h", ".hpp")):
+                result["not_in_coverage"].append(rel)
+            continue
+        exe = [ln for ln in sorted(lines) if ln in match["lines"]]
+        hit = [ln for ln in exe if match["lines"][ln] > 0]
+        missed = [ln for ln in exe if match["lines"][ln] == 0]
+        fns = [f for f in match["functions"] if any(f[0] <= ln <= f[1] for ln in lines)]
+        fhit = [f for f in fns if f[3] > 0]
+        if not exe and not fns:
+            continue
+        result["files"].append({
+            "file": rel,
+            "lines": {"hit": len(hit), "total": len(exe)},
+            "functions": {"hit": len(fhit), "total": len(fns)},
+            "uncovered_lines": missed,
+            "uncovered_functions": [f[2] for f in fns if f[3] == 0],
+        })
+        result["lines"]["hit"] += len(hit)
+        result["lines"]["total"] += len(exe)
+        result["functions"]["hit"] += len(fhit)
+        result["functions"]["total"] += len(fns)
+    for v in (result["lines"], result["functions"]):
+        v["pct"] = round(100.0 * v["hit"] / v["total"], 1) if v["total"] else None
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--coverage", default="coverage.info")
@@ -74,6 +171,8 @@ def main():
     ap.add_argument("--log", default="")
     ap.add_argument("--sha", default="")
     ap.add_argument("--ref", default="")
+    ap.add_argument("--diff-base", default="", help="base commit; enables PR change coverage")
+    ap.add_argument("--ut-outcome", default="")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
@@ -92,7 +191,15 @@ def main():
         "failed_tests": sorted(failed),
         "skipped_tests": sorted(skipped),
         "crashed_binaries": parse_crashes(args.log),
+        "ut_outcome": args.ut_outcome,
+        "coverage_file_found": os.path.isfile(args.coverage),
+        "report_dir_found": os.path.isdir(args.reports),
     }
+    if args.diff_base:
+        try:
+            summary["pr_changes"] = pr_change_coverage(args.coverage, args.diff_base, "HEAD")
+        except (subprocess.CalledProcessError, OSError) as exc:
+            summary["pr_changes_error"] = str(exc)
     with open(args.output, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(json.dumps({k: summary[k] for k in ("coverage", "tests", "crashed_binaries")}, indent=2))

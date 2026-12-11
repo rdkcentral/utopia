@@ -29,8 +29,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
+        with:
+          # PR runs check out the merge commit; its first parent is the base, so HEAD^1..HEAD is the PR change.
+          fetch-depth: 2
 
       - name: Run unit tests
+        id: ut
         shell: bash
         run: |
           set -o pipefail
@@ -40,7 +44,12 @@ jobs:
         if: always()
         shell: bash
         run: |
+          git config --global --add safe.directory "$PWD"
+          DIFF_BASE=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then DIFF_BASE="HEAD^1"; fi
           python3 .github/scripts/l1_summary.py \
+            --diff-base "$DIFF_BASE" \
+            --ut-outcome "${{ steps.ut.outcome }}" \
             --coverage coverage.info \
             --reports /tmp/Gtest_Report \
             --log ut_output.log \

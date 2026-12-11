@@ -36,6 +36,85 @@ def bullet_list(items):
     return "\n".join(shown) if shown else "_None_"
 
 
+def ranges(nums):
+    out, start, prev = [], None, None
+    for n in nums:
+        if start is None:
+            start = prev = n
+        elif n == prev + 1:
+            prev = n
+        else:
+            out.append(f"{start}-{prev}" if prev != start else str(start))
+            start = prev = n
+    if start is not None:
+        out.append(f"{start}-{prev}" if prev != start else str(start))
+    text = ", ".join(out)
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
+def pct_cell(c):
+    if not c or not c.get("total"):
+        return "n/a"
+    return f'{c["pct"]:.1f}% ({c["hit"]}/{c["total"]})'
+
+
+def problems_section(head, base):
+    probs = []
+    if head.get("ut_outcome") and head["ut_outcome"] != "success":
+        probs.append(f'❌ `run_ut.sh` finished with status **{head["ut_outcome"]}** (build or coverage step failed).')
+    if head.get("coverage_file_found") is False:
+        probs.append("❌ No coverage data (`coverage.info`) was produced.")
+    if head.get("report_dir_found") is False or head["tests"]["total"] == 0:
+        probs.append("❌ No gtest results were found in `/tmp/Gtest_Report`.")
+    base_crash = set((base or {}).get("crashed_binaries", []))
+    for b in head.get("crashed_binaries", []):
+        tag = "already crashes on develop" if b in base_crash else "new in this PR"
+        probs.append(f"💥 Test binary `{b}` crashed ({tag}); its test results are missing from the counts.")
+    if head.get("pr_changes_error"):
+        probs.append(f'⚠️ Could not compute PR change coverage: {head["pr_changes_error"]}')
+    if not probs:
+        return []
+    return ["### ⚠️ Problems"] + [f"- {p}" for p in probs] + [""]
+
+
+def pr_changes_section(head):
+    pc = head.get("pr_changes")
+    if pc is None:
+        return []
+    out = ["### Coverage of code changed in this PR"]
+    if not pc["files"] and not pc["not_in_coverage"]:
+        return out + ["_No executable C/C++ source lines changed (test code is excluded)._", ""]
+    out += [
+        "| Scope | Lines | Functions |",
+        "|---|---|---|",
+        f'| Changed code | {pct_cell(pc["lines"])} | {pct_cell(pc["functions"])} |',
+        "",
+    ]
+    if pc["files"]:
+        out += ["| File | Lines | Functions | Uncovered changed lines | Uncovered functions |", "|---|---|---|---|---|"]
+        for f in pc["files"]:
+            out.append(f'| `{f["file"]}` | {pct_cell(dict(f["lines"], pct=100.0 * f["lines"]["hit"] / f["lines"]["total"] if f["lines"]["total"] else 0))} '
+                       f'| {pct_cell(dict(f["functions"], pct=100.0 * f["functions"]["hit"] / f["functions"]["total"] if f["functions"]["total"] else 0))} '
+                       f'| {ranges(f["uncovered_lines"]) or "-"} | {", ".join(f"`{n}`" for n in f["uncovered_functions"][:10]) or "-"} |')
+        out.append("")
+    if pc["not_in_coverage"]:
+        out += ["Changed source files not built into any unit test (0% covered):", bullet_list(pc["not_in_coverage"]), ""]
+    return out
+
+
+def added_tests_section(head, added):
+    hp, hf, hs = set(head["passed_tests"]), set(head["failed_tests"]), set(head["skipped_tests"])
+    p = [t for t in added if t in hp]
+    f = [t for t in added if t in hf]
+    sk = [t for t in added if t in hs]
+    out = ["### Test cases added in this PR",
+           "| Added | Passed | Failed | Skipped |", "|---|---|---|---|",
+           f"| {len(added)} | {len(p)} | {len(f)} | {len(sk)} |", ""]
+    if f:
+        out += ["Failed new tests:", bullet_list(f), ""]
+    return out
+
+
 def short(sha):
     return sha[:7] if sha else "unknown"
 
@@ -59,11 +138,10 @@ def render(base, head, base_run_url, head_run_url):
             f'| Failed | {ht["failed"]} |',
             f'| Skipped | {ht["skipped"]} |',
             "",
+        ] + problems_section(head, None) + pr_changes_section(head) + [
             f'### Failed tests in this PR ({ht["failed"]})',
             bullet_list(head["failed_tests"]),
         ]
-        if head.get("crashed_binaries"):
-            out += ["", "### Crashed test binaries", bullet_list(head["crashed_binaries"])]
         out += ["", f"PR run: {head_run_url}"]
         return "\n".join(out), []
 
@@ -98,6 +176,7 @@ def render(base, head, base_run_url, head_run_url):
     still_failing = sorted(head_failed & base_failed)
     added = sorted(head_all - base_all)
     removed = sorted(base_all - head_all)
+    out += problems_section(head, base) + pr_changes_section(head) + added_tests_section(head, added)
     out += [f"### Newly failing tests ({len(new_failures)})", bullet_list(new_failures), ""]
     if fixed:
         out += [f"<details><summary>Fixed in this PR ({len(fixed)})</summary>", "", bullet_list(fixed), "", "</details>", ""]
