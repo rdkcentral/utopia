@@ -376,6 +376,10 @@ int prepare_ipv6_firewall(const char *fw_file)
 #ifdef XDNS_ENABLE
     do_dns_route(nat_fp, 6);
 #endif
+#if defined(DNS_FAILOVER_SUPPORT) && !defined(_PLATFORM_IPQ_)
+    /* Must follow the XDNS rules so XDNS clients keep their configured resolver */
+    prepare_unbound_nat_rules(nat_fp, IP_V6);
+#endif
 #ifdef INTEL_PUMA7
     prepare_multinet_mangle_v6(mangle_fp);
 #endif 
@@ -2321,11 +2325,6 @@ void do_ipv6_nat_table(FILE* fp)
     fprintf(fp, "*nat\n");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
-
-#ifdef DNS_FAILOVER_SUPPORT
-   /* Must precede other port-53 DNAT/REDIRECT rules (extender) to take effect */
-   prepare_unbound_nat_rules(fp, IP_V6);
-#endif
 
 #ifdef WAN_FAILOVER_SUPPORTED
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
