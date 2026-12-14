@@ -1727,23 +1727,14 @@ static int handle_send_notification_msg_data(const int local_fd, const token_t w
  */
 static int handle_show_data_elements(const token_t who, se_show_data_elements_msg *msg)
 {
-   int   filename_bytes;
-   int   rc             = 0;
-   char *inmsg_data_ptr = (char *)&(msg->data);
+   (void)who;
+   (void)msg;
 
-   char *filename_str   = SE_msg_get_string(inmsg_data_ptr, &filename_bytes);
-
-
-   // extract the filename string.
-   if (NULL == filename_str || 0 >= filename_bytes) {
-      rc = ERR_BAD_PARAMETER;
-   } else {
-
-      DATA_MGR_show(filename_str);
-   }
+   // the client-supplied filename is ignored; the dump path is fixed
+   DATA_MGR_show();
 
    // no reply is expected
-   return(rc);
+   return(0);
 }
 
 /*
