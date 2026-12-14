@@ -1730,8 +1730,13 @@ static int handle_show_data_elements(const token_t who, se_show_data_elements_ms
    (void)who;
    (void)msg;
 
-   // the client-supplied filename is ignored; the dump path is fixed
+   // the client-supplied filename is ignored; the dump path is fixed.
+   // Serialize open/truncate/write/close so concurrent workers can't mix snapshots.
+   static pthread_mutex_t dump_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+   pthread_mutex_lock(&dump_mutex);
    DATA_MGR_show();
+   pthread_mutex_unlock(&dump_mutex);
 
    // no reply is expected
    return(0);

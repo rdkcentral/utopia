@@ -1021,6 +1021,7 @@ STATIC int wan_start(struct serv_wan *sw)
              case WAN_PROT_STATIC:
                    if (wan_static_start_v6(sw) != 0) {
                            fprintf(stderr, "%s: wan_static_start error\n", __FUNCTION__);
+                           sysevent_set(sw->sefd, sw->setok, "wan_service-status", "error", 0);
                            return -1;
                    }
                    break;
@@ -1326,6 +1327,7 @@ STATIC int wan_stop(struct serv_wan *sw)
            {
                if (wan_static_stop_v6(sw) != 0) {
                        fprintf(stderr, "%s: wan_static_stop_v6 error\n", __FUNCTION__);
+                       sysevent_set(sw->sefd, sw->setok, "wan_service-status", "error", 0);
                        return -1;
                }
            }
@@ -2221,25 +2223,33 @@ STATIC int wan_static_stop_v6(struct serv_wan *sw)
     char wan_ipaddr_v6[INET6_ADDRSTRLEN] = {0};
     char wan_prefix_v6[16] = {0};
     char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
+    int addr_ok, prefix_ok, gw_ok;
 
     /* get static ipv6 config */
     syscfg_get(NULL, "wan_ipv6addr", wan_ipaddr_v6, sizeof(wan_ipaddr_v6));
     syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
     syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
-    if (!is_valid_ipv6_address(wan_ipaddr_v6) ||
-        !is_valid_ipv6_address(wan_default_gw_v6) ||
-        !is_valid_ipv6_prefix(wan_prefix_v6)) {
-        return -1;
+    addr_ok = is_valid_ipv6_address(wan_ipaddr_v6);
+    prefix_ok = is_valid_ipv6_prefix(wan_prefix_v6);
+    gw_ok = is_valid_ipv6_address(wan_default_gw_v6);
+
+    /*
+     * Teardown is best effort: each cleanup step runs only if the values it
+     * needs are valid, and an invalid/cleared value never aborts the rest.
+     * Command results are intentionally not checked, as before the fix.
+     */
+    if (addr_ok && prefix_ok) {
+        run_ip_address_command("del", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
     }
 
-    /* Command results are intentionally not checked, as before the fix */
-    run_ip_address_command("del", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
-
-    /* rule is only changed if the route command succeeded (was "&&") */
-    if (run_command_argv((char *[]){"ip", "-6", "route", "del", "table",
+    if (gw_ok) {
+        run_command_argv((char *[]){"ip", "-6", "route", "del", "table",
                                     "erouter", "default", "dev", sw->ifname,
-                                    "via", wan_default_gw_v6, NULL}) == 0) {
+                                    "via", wan_default_gw_v6, NULL});
+    }
+
+    if (addr_ok) {
         run_command_argv((char *[]){"ip", "-6", "rule", "del", "from",
                                     wan_ipaddr_v6, "lookup", "erouter",
                                     NULL});
