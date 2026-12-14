@@ -1113,7 +1113,7 @@ static int syscfg_name_valid (const char *name)
         return 0;
     }
     for (; *p; p++) {
-        if (!(isalnum(*p) || '_' == *p || ':' == *p || '.' == *p || '-' == *p)) {
+        if (!(isalnum(*p) || '_' == *p || ':' == *p || '.' == *p || '-' == *p || '/' == *p)) {
             return 0;
         }
     }
