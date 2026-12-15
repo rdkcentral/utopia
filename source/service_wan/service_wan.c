@@ -2194,6 +2194,13 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
     syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
     syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
+    /* Static IPv4 can coexist with automatically configured IPv6. */
+    if (sw->rtmod == WAN_RTMOD_DS &&
+        wan_ipaddr_v6[0] == '\0' && wan_prefix_v6[0] == '\0' &&
+        wan_default_gw_v6[0] == '\0') {
+        return 0;
+    }
+
     if (!is_valid_ipv6_address(wan_ipaddr_v6) ||
         !is_valid_ipv6_address(wan_default_gw_v6) ||
         !is_valid_ipv6_prefix(wan_prefix_v6)) {
