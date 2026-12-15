@@ -88,6 +88,7 @@ extern void get_device_props();
 extern void get_dateanduptime(char *buffer, int *uptime);
 #endif
 extern FILE* g_fArmConsoleLog; //Global file pointer declaration
+void remove_tsip_config();
 
 //=======================
 //service_ipv4.sh conversion
@@ -223,6 +224,15 @@ void teardown_instance(int l3_inst)
     	sysevent_rmcallback(g_iSyseventfd, g_tSysevent_token, l_sAsyncID);
 
 		remove_config(l3_inst);
+
+		char l_cBridgeMode[8] = {0}, l_cIfname[32] = {0};
+		sysevent_get(g_iSyseventfd, g_tSysevent_token, "bridge_mode", l_cBridgeMode, sizeof(l_cBridgeMode));
+		snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), "ipv4_%d-ifname", l3_inst);
+		sysevent_get(g_iSyseventfd, g_tSysevent_token, l_cSysevent_Cmd, l_cIfname, sizeof(l_cIfname));
+		if (0 == strcmp(l_cIfname, "brlan0") && '\0' != l_cBridgeMode[0] && atoi(l_cBridgeMode) > 0)
+		{
+			remove_tsip_config();
+		}
 		
 		snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), "ipv4_%d-l2async", l3_inst);
 		sysevent_set(g_iSyseventfd, g_tSysevent_token, l_cSysevent_Cmd, "", 0);
