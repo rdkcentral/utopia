@@ -376,9 +376,19 @@ int prepare_ipv6_firewall(const char *fw_file)
 #ifdef XDNS_ENABLE
     do_dns_route(nat_fp, 6);
 #endif
-#if defined(DNS_FAILOVER_SUPPORT) && !defined(_PLATFORM_IPQ_)
-    /* Must follow the XDNS rules so XDNS clients keep their configured resolver */
+#if !defined(_PLATFORM_IPQ_)
+    /* Order: XDNS, Unbound, then extender/proxy port-53 redirects */
+#ifdef DNS_FAILOVER_SUPPORT
     prepare_unbound_nat_rules(nat_fp, IP_V6);
+#endif
+#ifdef WAN_FAILOVER_SUPPORTED
+#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
+    redirect_dns_to_extender(nat_fp, AF_INET6);
+#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
+#endif
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+    proxy_dns(nat_fp, AF_INET6);
+#endif
 #endif
 #ifdef INTEL_PUMA7
     prepare_multinet_mangle_v6(mangle_fp);
@@ -2322,16 +2332,6 @@ void do_ipv6_nat_table(FILE* fp)
     fprintf(fp, "*nat\n");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
-
-#ifdef WAN_FAILOVER_SUPPORTED
-#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
-      redirect_dns_to_extender(fp,AF_INET6);
-#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
-#endif 
-
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
-   proxy_dns(fp,AF_INET6);
-#endif
 
 #ifdef MULTILAN_FEATURE
    prepare_multinet_prerouting_nat_v6(fp);

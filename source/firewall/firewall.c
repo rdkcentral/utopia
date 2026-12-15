@@ -12427,16 +12427,6 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-out %s -j ACCEPT\n", emta_wan_ifname);
 #endif
 
-#if WAN_FAILOVER_SUPPORTED
-#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
-   redirect_dns_to_extender(nat_fp,AF_INET);
-#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
-#endif 
-
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
-   proxy_dns(nat_fp,AF_INET);
-#endif
-
 #if defined (_XB6_PRODUCT_REQ_)
    do_ipv4_norf_captiveportalrule (nat_fp);
 #endif
@@ -12454,6 +12444,17 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #ifdef DNS_FAILOVER_SUPPORT
    /* Must follow the prerouting_fromlan jump so XDNS client DNAT rules take precedence */
    prepare_unbound_nat_rules(nat_fp, IP_V4);
+#endif
+
+   /* Order: XDNS, Unbound, then extender/proxy port-53 redirects */
+#if WAN_FAILOVER_SUPPORTED
+#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
+   redirect_dns_to_extender(nat_fp,AF_INET);
+#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
+#endif
+
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+   proxy_dns(nat_fp,AF_INET);
 #endif
 
    //RDKB-25069 - Lan Admin page should able to access from connected clients.
