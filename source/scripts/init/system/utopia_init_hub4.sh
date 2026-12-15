@@ -123,8 +123,8 @@ FACTORY_RESET_REASON=false
 FR_COUNT_FILE=/nvram/.factory_reset_count
 HOTSPOT_BLOB="/nvram/hotspot_blob"
 HOTSPOT_JSON="/nvram/hotspot.json"
-MWO_PATH="/nvram/mwo"
-CHANNEL_KEEPOUT_PATH="/nvram/mesh"
+MWO_PATH="/opt/secure/mwo"
+CHANNEL_KEEPOUT_PATH="/opt/secure/mesh"
 
 if [ -d $SYSCFG_ENCRYPTED_PATH ]; then
     if [ ! -d $SYSCFG_PERSISTENT_PATH ]; then
@@ -224,6 +224,26 @@ if [ -z "$DEVICETYPE_MIGRATE" ]; then
     syscfg commit
 fi
 
+#Change DLCaStoreEnabled on firmware upgrade
+DLCASTORE_MIGRATE="$(syscfg get DLCaStoreEnabled_migrate)"
+if [ -z "$DLCASTORE_MIGRATE" ]; then
+    CURRENT_DLCASTORE="$(syscfg get DLCaStoreEnabled)"
+    echo_t "[utopia][init] DLCaStoreEnabled is $CURRENT_DLCASTORE"
+    # When DLCaStoreEnabled has never been set in syscfg, CURRENT_DLCASTORE will be empty.
+    # Explicitly migrate empty/unset or non-true DLCaStoreEnabled values to true.
+    if [ -z "$CURRENT_DLCASTORE" ]; then
+        echo_t "[utopia][init] DLCaStoreEnabled is unset or empty, migrating to true"
+        syscfg set DLCaStoreEnabled "true"
+    elif [ "$CURRENT_DLCASTORE" != "true" ]; then
+        echo_t "[utopia][init] setting DLCaStoreEnabled to true"
+        syscfg set DLCaStoreEnabled "true"
+    else
+        echo_t "[utopia][init] DLCaStoreEnabled is already true, no change needed"
+    fi
+    syscfg set DLCaStoreEnabled_migrate "1"
+    syscfg commit
+fi
+
 #Hard Factory reset from mount-fs.sh
 if [ `cat /data/HFRES_UTOPIA` -eq 1 ]; then
    syscfg set $FACTORY_RESET_KEY $FACTORY_RESET_RGWIFI
@@ -254,11 +274,11 @@ fi
    if [ -e "$MWO_PATH" ]; then
       rm -rf $MWO_PATH
    fi
-   if [ -f /nvram/steering.json ]; then
-      rm -f /nvram/steering.json
+   if [ -f /opt/secure/mwo/tos/override_profile.json ]; then
+      rm -f /opt/secure/mwo/tos/override_profile.json
    fi
-   if [ -f /nvram/device_profile.json ]; then
-      rm -f /nvram/device_profile.json
+   if [ -f /opt/secure/mwo/tos/client_profile_map.json ]; then
+      rm -f /opt/secure/mwo/tos/client_profile_map.json
    fi
    if [ -e "$CHANNEL_KEEPOUT_PATH" ]; then
       rm -rf $CHANNEL_KEEPOUT_PATH
