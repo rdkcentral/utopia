@@ -217,6 +217,33 @@ STATIC int wan_static_start(struct serv_wan *sw);
 STATIC int wan_static_stop(struct serv_wan *sw);
 #endif
 
+/*
+ * wan_ipv6addr holds a CIDR string (addr/len). Split it into address and
+ * prefix length; a bare address falls back to wan_ipv6_prefix.
+ */
+static int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
+                                size_t prefix_len, char *gw, size_t gw_len)
+{
+    char cfg[INET6_ADDRSTRLEN + 5] = {0};
+    char fallback[16] = {0};
+    char *slash;
+
+    syscfg_get(NULL, "wan_ipv6addr", cfg, sizeof(cfg));
+    syscfg_get(NULL, "wan_ipv6_prefix", fallback, sizeof(fallback));
+    syscfg_get(NULL, "wan_ipv6_default_gateway", gw, gw_len);
+
+    slash = strchr(cfg, '/');
+    if (slash) {
+        *slash = '\0';
+        snprintf(prefix, prefix_len, "%s", slash + 1);
+    } else {
+        snprintf(prefix, prefix_len, "%s", fallback);
+    }
+    snprintf(addr, addr_len, "%s", cfg);
+
+    return 0;
+}
+
 STATIC int wan_static_start_v6(struct serv_wan *sw);
 STATIC int wan_static_stop_v6(struct serv_wan *sw);
 
@@ -722,7 +749,6 @@ STATIC int wan_start(struct serv_wan *sw)
 {
 #if defined (_BWG_PRODUCT_REQ_)
     char gw_ip[64];
-    struct in_addr parsed_gw;
 #endif
     char buf[16] = {0};
     int ret;
@@ -934,7 +960,7 @@ STATIC int wan_start(struct serv_wan *sw)
                 memset(gw_ip, 0 ,sizeof(gw_ip));
                 sysevent_get(sw->sefd, sw->setok, "default_router", gw_ip, sizeof(gw_ip));
                 gw_ip[sizeof(gw_ip) - 1] = '\0';
-                if (inet_pton(AF_INET, gw_ip, &parsed_gw) != 1 ||
+                if (!IsValidIPv4Addr(gw_ip) ||
                     run_command_argv((char *[]){"route", "add", "default", "gw",
                                                  gw_ip, "dev", sw->ifname, NULL}) != 0) {
                     fprintf(stdout, "%s: adding default route without gateway\n",
@@ -2138,14 +2164,6 @@ static int run_command_argv(char *const argv[])
     return WEXITSTATUS(status);
 }
 
-static int is_valid_ipv6_address(const char *address)
-{
-    struct in6_addr parsed_address;
-
-    return address != NULL &&
-           inet_pton(AF_INET6, address, &parsed_address) == 1;
-}
-
 static int is_valid_ipv6_prefix(const char *prefix)
 {
     const unsigned char *p = (const unsigned char *)prefix;
@@ -2190,9 +2208,9 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
     char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
 
     /* get static ipv6 config */
-    syscfg_get(NULL, "wan_ipv6addr", wan_ipaddr_v6, sizeof(wan_ipaddr_v6));
-    syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
-    syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
+    get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
+                         wan_prefix_v6, sizeof(wan_prefix_v6),
+                         wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
     /* Static IPv4 can coexist with automatically configured IPv6. */
     if (sw->rtmod == WAN_RTMOD_DS &&
@@ -2201,8 +2219,8 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
         return 0;
     }
 
-    if (!is_valid_ipv6_address(wan_ipaddr_v6) ||
-        !is_valid_ipv6_address(wan_default_gw_v6) ||
+    if (!IsValidIPv6Addr(wan_ipaddr_v6) ||
+        !IsValidIPv6Addr(wan_default_gw_v6) ||
         !is_valid_ipv6_prefix(wan_prefix_v6)) {
         return -1;
     }
@@ -2233,13 +2251,13 @@ STATIC int wan_static_stop_v6(struct serv_wan *sw)
     int addr_ok, prefix_ok, gw_ok;
 
     /* get static ipv6 config */
-    syscfg_get(NULL, "wan_ipv6addr", wan_ipaddr_v6, sizeof(wan_ipaddr_v6));
-    syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
-    syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
+    get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
+                         wan_prefix_v6, sizeof(wan_prefix_v6),
+                         wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
-    addr_ok = is_valid_ipv6_address(wan_ipaddr_v6);
+    addr_ok = IsValidIPv6Addr(wan_ipaddr_v6);
     prefix_ok = is_valid_ipv6_prefix(wan_prefix_v6);
-    gw_ok = is_valid_ipv6_address(wan_default_gw_v6);
+    gw_ok = IsValidIPv6Addr(wan_default_gw_v6);
 
     /*
      * Teardown is best effort: each cleanup step runs only if the values it

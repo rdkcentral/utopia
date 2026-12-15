@@ -203,4 +203,15 @@ int serv_can_stop(int sefd, token_t tok, const char *servname);
 *
 */
 int pid_of(const char *name, const char *keyword);
+/**
+* @brief Validate an IPv6 address string (rejects "::" and all-zero addresses).
+* @retval 1 if valid, 0 otherwise.
+*/
+int IsValidIPv6Addr(char* ip_addr_string);
+
+/**
+* @brief Validate an IPv4 address string (rejects 0.0.0.0, broadcast and multicast).
+* @retval 1 if valid, 0 otherwise.
+*/
+int IsValidIPv4Addr(char* ip_addr_string);
 #endif /* __SERV_UTIL__ */
