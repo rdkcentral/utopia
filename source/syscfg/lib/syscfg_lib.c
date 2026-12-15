@@ -1128,7 +1128,7 @@ static int syscfg_value_valid (const char *value)
         return 0;
     }
     for (; *p; p++) {
-        if (*p < 0x20 || 0x7f == *p) {
+        if ((*p < 0x20 && '\t' != *p) || 0x7f == *p) {
             return 0;
         }
     }

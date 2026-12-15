@@ -923,7 +923,10 @@ int DATA_MGR_show(void)
    pthread_mutex_lock(&global_data_elements.mutex);
    show_all_data_elements(fp);
    pthread_mutex_unlock(&global_data_elements.mutex);
-   rc = (EOF == fclose(fp)) ? ERR_SYSTEM : 0;
+   rc = ferror(fp) ? ERR_SYSTEM : 0;
+   if (EOF == fclose(fp)) {
+      rc = ERR_SYSTEM;
+   }
    return(rc);
 }
 
