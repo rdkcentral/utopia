@@ -389,16 +389,12 @@ int IsValidIPv6Addr(char* ip_addr_string)
         return 0;
     }
 
-    /* Here non valid IPv6 address are
-     * 1) 0:0:0:0:0:0:0:0
-     * 2) ::
-     */
-    if( (0 == strcmp("0:0:0:0:0:0:0:0", ip_addr_string)) ||
-        (0 == strcmp("::", ip_addr_string)))
+    /* "::" and all-zero spellings (e.g. ::0) are unspecified, not valid */
+    if (IN6_IS_ADDR_UNSPECIFIED(&addr))
     {
         return 0;
     }
-	return 1;
+    return 1;
 }
 
 int IsValidIPv4Addr(char* ip_addr_string)
