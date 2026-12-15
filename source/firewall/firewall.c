@@ -12439,7 +12439,6 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
    fprintf(nat_fp, "-A PREROUTING -j prerouting_ephemeral\n");
    fprintf(nat_fp, "-A PREROUTING -j prerouting_mgmt_override\n");
    fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_fromlan\n", lan_ifname);
-   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_devices\n", lan_ifname);    
 
 #ifdef DNS_FAILOVER_SUPPORT
    /* Must follow the prerouting_fromlan jump so XDNS client DNAT rules take precedence */
@@ -12456,6 +12455,8 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #if defined(_WNXL11BWL_PRODUCT_REQ_)
    proxy_dns(nat_fp,AF_INET);
 #endif
+
+   fprintf(nat_fp, "-A PREROUTING -i %s -j prerouting_devices\n", lan_ifname);
 
    //RDKB-25069 - Lan Admin page should able to access from connected clients.
    fprintf(nat_fp, "-A prerouting_redirect -i %s -p tcp --dport 443 -d %s -j DNAT --to-destination %s\n",lan_ifname,lan_ipaddr,lan_ipaddr);
