@@ -220,10 +220,12 @@ STATIC int wan_static_stop(struct serv_wan *sw);
 
 /*
  * wan_ipv6addr holds a CIDR string (addr/len). Split it into address and
- * prefix length; a bare address falls back to wan_ipv6_prefix.
+ * prefix length; a bare address falls back to wan_ipv6_prefix. The original
+ * value is also returned in rule_from, as it is the selector for ip rule.
  */
 static int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
-                                size_t prefix_len, char *gw, size_t gw_len)
+                                size_t prefix_len, char *rule_from,
+                                size_t rule_from_len, char *gw, size_t gw_len)
 {
     char cfg[INET6_ADDRSTRLEN + 5] = {0};
     char fallback[16] = {0};
@@ -232,6 +234,8 @@ static int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
     syscfg_get(NULL, "wan_ipv6addr", cfg, sizeof(cfg));
     syscfg_get(NULL, "wan_ipv6_prefix", fallback, sizeof(fallback));
     syscfg_get(NULL, "wan_ipv6_default_gateway", gw, gw_len);
+
+    snprintf(rule_from, rule_from_len, "%s", cfg);
 
     slash = strchr(cfg, '/');
     if (slash) {
@@ -2206,11 +2210,13 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
 {
     char wan_ipaddr_v6[INET6_ADDRSTRLEN] = {0};
     char wan_prefix_v6[16] = {0};
+    char wan_rule_from_v6[INET6_ADDRSTRLEN + 5] = {0};
     char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
 
     /* get static ipv6 config */
     get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
                          wan_prefix_v6, sizeof(wan_prefix_v6),
+                         wan_rule_from_v6, sizeof(wan_rule_from_v6),
                          wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
     /* Static IPv4 can coexist with automatically configured IPv6. */
@@ -2234,7 +2240,7 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
                                     "erouter", "default", "dev", sw->ifname,
                                     "via", wan_default_gw_v6, NULL}) == 0) {
         run_command_argv((char *[]){"ip", "-6", "rule", "add", "from",
-                                    wan_ipaddr_v6, "lookup", "erouter",
+                                    wan_rule_from_v6, "lookup", "erouter",
                                     NULL});
     }
 
@@ -2248,12 +2254,14 @@ STATIC int wan_static_stop_v6(struct serv_wan *sw)
 {
     char wan_ipaddr_v6[INET6_ADDRSTRLEN] = {0};
     char wan_prefix_v6[16] = {0};
+    char wan_rule_from_v6[INET6_ADDRSTRLEN + 5] = {0};
     char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
     int addr_ok, prefix_ok, gw_ok;
 
     /* get static ipv6 config */
     get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
                          wan_prefix_v6, sizeof(wan_prefix_v6),
+                         wan_rule_from_v6, sizeof(wan_rule_from_v6),
                          wan_default_gw_v6, sizeof(wan_default_gw_v6));
 
     addr_ok = IsValidIPv6Addr(wan_ipaddr_v6);
@@ -2277,7 +2285,7 @@ STATIC int wan_static_stop_v6(struct serv_wan *sw)
 
     if (addr_ok) {
         run_command_argv((char *[]){"ip", "-6", "rule", "del", "from",
-                                    wan_ipaddr_v6, "lookup", "erouter",
+                                    wan_rule_from_v6, "lookup", "erouter",
                                     NULL});
     }
 
