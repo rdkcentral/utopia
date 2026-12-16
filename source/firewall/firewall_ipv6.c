@@ -372,13 +372,9 @@ int prepare_ipv6_firewall(const char *fw_file)
        do_portscanprotectv6(filter_fp);
        do_ipflooddetectv6(filter_fp);
 	
-	/* XDNS - route dns req though dnsmasq */
-#ifdef XDNS_ENABLE
+	/* XDNS - route dns req though dnsmasq (IPQ does not call do_ipv6_nat_table) */
+#if defined(XDNS_ENABLE) && defined(_PLATFORM_IPQ_)
     do_dns_route(nat_fp, 6);
-#endif
-#if defined(DNS_FAILOVER_SUPPORT) && !defined(_PLATFORM_IPQ_)
-    /* Must follow the XDNS rules so XDNS clients keep their configured resolver */
-    prepare_unbound_nat_rules(nat_fp, IP_V6);
 #endif
 #ifdef INTEL_PUMA7
     prepare_multinet_mangle_v6(mangle_fp);
@@ -2325,6 +2321,16 @@ void do_ipv6_nat_table(FILE* fp)
     fprintf(fp, "*nat\n");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
+
+#ifdef XDNS_ENABLE
+   /* XDNS rules must precede the Unbound rules */
+   do_dns_route(fp, 6);
+#endif
+
+#ifdef DNS_FAILOVER_SUPPORT
+   /* Must precede other port-53 DNAT/REDIRECT rules (extender) to take effect */
+   prepare_unbound_nat_rules(fp, IP_V6);
+#endif
 
 #ifdef WAN_FAILOVER_SUPPORTED
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
