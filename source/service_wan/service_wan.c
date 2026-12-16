@@ -64,6 +64,7 @@
 #include "sysevent/sysevent.h"
 #include "syscfg/syscfg.h"
 #include "util.h"
+#include "util_ip.h"
 #include "errno.h"
 #include <sys/sysinfo.h>
 #include <time.h>
