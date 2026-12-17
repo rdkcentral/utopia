@@ -14003,6 +14003,13 @@ void  proxy_dns(FILE *nat_fp,int family)
 
 #ifdef WAN_FAILOVER_SUPPORTED
 #if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
+#define UNBOUND_DNS_FAILOVER_MARKER "/tmp/unbound-dns-failover.active"
+
+static int is_unbound_running(void)
+{
+   return (0 == access(UNBOUND_DNS_FAILOVER_MARKER, F_OK));
+}
+
 void  redirect_dns_to_extender(FILE *nat_fp,int family)
 {
    FIREWALL_DEBUG("Entering redirect_dns_to_extender,current_wan_ifname is %s , default wan is %s\n" COMMA current_wan_ifname COMMA default_wan_ifname);
@@ -14039,7 +14046,7 @@ void  redirect_dns_to_extender(FILE *nat_fp,int family)
          else
             return;
 
-      if (dest_ip[0] != '\0' && strlen(dest_ip) != 0 )
+      if (dest_ip[0] != '\0' && strlen(dest_ip) != 0 && !(AF_INET == family && is_unbound_running()))
       {
         char *token =NULL ;
         token = strtok(dest_ip,"/");
