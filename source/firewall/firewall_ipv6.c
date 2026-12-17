@@ -2160,9 +2160,6 @@ void do_ipv6_sn_filter(FILE* fp) {
 	prepare_dscp_rules_to_prioritized_clnt(fp);
 	prepare_dscp_rule_for_host_mngt_traffic(fp);
 	prepare_xconf_rules(fp);
-#ifdef FEATURE_MAPE
-	prepare_mape_rules(fp);
-#endif
 #endif
 
 #ifdef _COSA_INTEL_XB3_ARM_
