@@ -14046,7 +14046,7 @@ void  redirect_dns_to_extender(FILE *nat_fp,int family)
          else
             return;
 
-      if (dest_ip[0] != '\0' && strlen(dest_ip) != 0 && !(AF_INET == family && is_unbound_running()))
+      if (dest_ip[0] != '\0' && strlen(dest_ip) != 0 && !is_unbound_running())
       {
         char *token =NULL ;
         token = strtok(dest_ip,"/");
