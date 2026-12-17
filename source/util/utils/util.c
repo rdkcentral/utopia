@@ -225,7 +225,7 @@ int pid_of(const char *name, const char *keyword)
     char path[275];
     char line[257];
     char *cp;
-    int n, i;
+    int n, i, is_zombie;
 
     if ((dir = opendir("/proc")) == NULL)
         return -1;
@@ -233,6 +233,20 @@ int pid_of(const char *name, const char *keyword)
     while ((d = readdir(dir)) != NULL) {
         pid = atoi(d->d_name);
         if (pid <= 0)
+            continue;
+
+        snprintf(path, sizeof(path), "/proc/%s/status", d->d_name);
+        if ((fp = fopen(path, "rb")) == NULL)
+            continue;
+        is_zombie = 0;
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            if (strncmp(line, "State:", 6) == 0) {
+                is_zombie = strchr(line, 'Z') != NULL;
+                break;
+            }
+        }
+        fclose(fp);
+        if (is_zombie)
             continue;
 
         snprintf(path, sizeof(path), "/proc/%s/comm", d->d_name);
