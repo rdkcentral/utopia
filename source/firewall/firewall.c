@@ -9013,7 +9013,7 @@ static int do_device_based_parcon(FILE *natFp, FILE* filterFp)
 // (e.g. "-m set --match-set xdns_clients src ") or NULL for every client
 static void emit_xdns_dns_route_rule(FILE *nat_fp, int iptype, const char *match, const char *dns_dest)
 {
-	const char *chain = (iptype == 4) ? "prerouting_fromlan" : "PREROUTING";
+	const char *chain = "PREROUTING";
 	const char *protos[2] = {"udp", "tcp"};
 #if defined (INTEL_PUMA7)
 	// Prerouting is bypassed for the Xi devices (needed only for XB6).
@@ -10481,11 +10481,6 @@ static int do_lan2wan(FILE *mangle_fp, FILE *filter_fp, FILE *nat_fp)
    do_parental_control(filter_fp, nat_fp, 4);
 
    do_add_TCP_MSS_rules(mangle_fp);
-   /* XDNS - route dns req though dnsmasq */
-#ifdef XDNS_ENABLE
-   do_dns_route(nat_fp, 4);
-#endif
-
    #ifdef CISCO_CONFIG_TRUE_STATIC_IP
    do_lan2wan_staticip(filter_fp);
    #endif
@@ -12425,6 +12420,11 @@ static int prepare_subtables(FILE *raw_fp, FILE *mangle_fp, FILE *nat_fp, FILE *
 #if defined(_COSA_BCM_MIPS_)
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-in %s -j ACCEPT\n", emta_wan_ifname);
    fprintf(nat_fp, "-A POSTROUTING -m physdev --physdev-out %s -j ACCEPT\n", emta_wan_ifname);
+#endif
+
+   /* XDNS - route dns req though dnsmasq. Must precede the Unbound rules */
+#ifdef XDNS_ENABLE
+   do_dns_route(nat_fp, 4);
 #endif
 
 #ifdef DNS_FAILOVER_SUPPORT

@@ -372,8 +372,8 @@ int prepare_ipv6_firewall(const char *fw_file)
        do_portscanprotectv6(filter_fp);
        do_ipflooddetectv6(filter_fp);
 	
-	/* XDNS - route dns req though dnsmasq */
-#ifdef XDNS_ENABLE
+	/* XDNS - route dns req though dnsmasq (IPQ does not call do_ipv6_nat_table) */
+#if defined(XDNS_ENABLE) && defined(_PLATFORM_IPQ_)
     do_dns_route(nat_fp, 6);
 #endif
 #ifdef INTEL_PUMA7
@@ -2318,6 +2318,11 @@ void do_ipv6_nat_table(FILE* fp)
     fprintf(fp, "*nat\n");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
+
+#ifdef XDNS_ENABLE
+   /* XDNS rules must precede the Unbound rules */
+   do_dns_route(fp, 6);
+#endif
 
 #ifdef DNS_FAILOVER_SUPPORT
    /* Must precede other port-53 DNAT/REDIRECT rules (extender) to take effect */
