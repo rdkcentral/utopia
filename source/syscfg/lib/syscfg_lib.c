@@ -1102,6 +1102,40 @@ static int _syscfg_getsz (long int *used_sz, long int *max_sz)
 
 
 /*
+ * Entries are persisted as "name=value\n", so names and values must not
+ * contain control characters, and names are limited to a safe charset.
+ */
+static int syscfg_name_valid (const char *name)
+{
+    const unsigned char *p = (const unsigned char *)name;
+
+    if (NULL == name || '\0' == *p) {
+        return 0;
+    }
+    for (; *p; p++) {
+        if (!(isalnum(*p) || '_' == *p || ':' == *p || '.' == *p || '-' == *p || '/' == *p)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int syscfg_value_valid (const char *value)
+{
+    const unsigned char *p = (const unsigned char *)value;
+
+    if (NULL == value) {
+        return 0;
+    }
+    for (; *p; p++) {
+        if ((*p < 0x20 && '\t' != *p) || 0x7f == *p) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
  * replace value by unsetting existing entry and setting new entry
  * reason being we might need a new shm_malloc item of different size
  * TODO-OPTIMIZE: do this only if new value doesn't fit current mm_item
@@ -1114,6 +1148,12 @@ static int _syscfg_set (const char *ns, const char *name, const char *value, int
     int index, rc = 0;
     syscfg_shm_ctx *ctx = syscfg_ctx;
     size_t namelen;
+
+    if ((ns && !syscfg_name_valid(ns)) || !syscfg_name_valid(name) ||
+        !syscfg_value_valid(value)) {
+        ulog_error(ULOG_SYSTEM, UL_SYSCFG, "rejected syscfg entry with invalid name/value");
+        return ERR_INVALID_PARAM;
+    }
 
     if (!nolock) {
         rw_lock(ctx);
@@ -1862,8 +1902,11 @@ static int load_from_file (const char *fname)
         inbuf[strcspn(inbuf, "\r\n")] = '\0';
         syscfg_parse(inbuf, &name, &value);
         if (name && value) {
-            if (name[0] != '\0')
+            if (!syscfg_name_valid(name) || !syscfg_value_valid(value)) {
+                ulog_error(ULOG_SYSTEM, UL_SYSCFG, "skipping invalid syscfg entry in store");
+            } else {
                 syscfg_set(NULL, name, value);
+            }
             free(name);
             name = NULL;
             free(value);
@@ -1979,6 +2022,12 @@ static int commit_to_file (const char *fname)
     for (i = 0; i < SYSCFG_HASH_TABLE_SZ; i++) {
         entry = ctx->ht[i];
         while (entry) {
+            if (!syscfg_name_valid(HT_ENTRY_NAME(ctx,entry)) ||
+                !syscfg_value_valid(HT_ENTRY_VALUE(ctx,entry))) {
+                ulog_error(ULOG_SYSTEM, UL_SYSCFG, "skipping invalid syscfg entry on commit");
+                entry = HT_ENTRY_NEXT(ctx, entry);
+                continue;
+            }
             memset(buf, 0, sizeof(buf));
             ct = snprintf(buf, sizeof(buf), "%s=%s\n",
                           HT_ENTRY_NAME(ctx,entry), HT_ENTRY_VALUE(ctx,entry));

@@ -36,6 +36,7 @@
 #ifndef __SERV_UTIL__
 #define __SERV_UTIL__
 #include <sysevent/sysevent.h>
+#include "util_ip.h"
 
 #define SE_SERV         "127.0.0.1"
 

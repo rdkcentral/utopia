@@ -23,11 +23,13 @@ ACLOCAL_AMFLAGS = -I m4
 bin_PROGRAMS = service_wan_gtest.bin
 service_wan_gtest_bin_CPPFLAGS = -I$(PKG_CONFIG_SYSROOT_DIR)$(includedir)/gtest \
                         -I$(top_srcdir)/source \
+                        -I$(top_srcdir)/source/util/utils \
                         -I${PKG_CONFIG_SYSROOT_DIR}$(includedir)/dbus-1.0 \
                         -I${PKG_CONFIG_SYSROOT_DIR}$(libdir)/dbus-1.0/include \
                         -DUNIT_TEST_DOCKER_SUPPORT
 
 service_wan_gtest_bin_SOURCES = $(top_builddir)/source/service_wan/service_wan.c \
+                                   $(top_builddir)/source/util/utils/util_ip.c \
                                    service_wan_mock.cpp \
                                    service_wan_mock.h \
                                    gtest_main.cpp
