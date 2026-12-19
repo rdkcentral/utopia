@@ -66,6 +66,8 @@
 #include <pthread.h>
 #include <arpa/inet.h>
 #include <ctype.h>   // for isspace
+#include <fcntl.h>
+#include <sys/stat.h>
 #include "syseventd.h"
 #include <unistd.h>
 #include "dataMgr.h"
@@ -884,40 +886,45 @@ char *DATA_MGR_get_bin(char *name, char *value_buf, int *buf_size)
 
 /*
  * Procedure     : DATA_MGR_show
- * Purpose       : Print the value of a all data item
- * Parameters    :
- *    file           : name of the file to dump the values to
+ * Purpose       : Dump all data items to a fixed, daemon-owned file.
+ *                 The destination is never taken from the client.
  * Return Value  :
- *     0
+ *     0            : Success
+ *     !0           : Some error
  */
-int DATA_MGR_show(char *file)
+int DATA_MGR_show(void)
 {
+   static const char dump_file[] = "/tmp/sysevent_dump.txt";
+   struct stat st;
+   FILE *fp;
+   int fd, rc;
+
    if (!DATA_MGR_inited) {
-      return(0);
+      return(ERR_NOT_INITED);
    }
 
-   FILE *fp = fopen(file, "w");
+   // O_NOFOLLOW + O_NONBLOCK: refuse symlinks, don't block on FIFOs
+   fd = open(dump_file, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR);
+   if (-1 == fd) {
+      return(ERR_SYSTEM);
+   }
+   if (-1 == fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+       st.st_uid != geteuid() || 1 != st.st_nlink ||
+       -1 == fchmod(fd, S_IRUSR | S_IWUSR) || -1 == ftruncate(fd, 0)) {
+      close(fd);
+      return(ERR_SYSTEM);
+   }
+   fp = fdopen(fd, "w");
    if (NULL == fp) {
-      return(0);
+      close(fd);
+      return(ERR_SYSTEM);
    }
 
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Attempting to get mutex: data_elements\n", id);
-   )
    pthread_mutex_lock(&global_data_elements.mutex);
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Got mutex: data_elements\n", id);
-   )
    show_all_data_elements(fp);
-   fclose(fp);
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Releasing mutex: data_elements\n", id);
-   )
    pthread_mutex_unlock(&global_data_elements.mutex);
-   return(0);
+   rc = (EOF == fclose(fp)) ? ERR_SYSTEM : 0;
+   return(rc);
 }
 
 /*
