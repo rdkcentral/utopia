@@ -50,6 +50,7 @@ source /etc/utopia/service.d/ut_plat.sh
 source /etc/utopia/service.d/log_capture_path.sh
 . /etc/device.properties
 source /lib/rdk/t2Shared_api.sh
+source /etc/waninfo.sh
 THIS=/etc/utopia/service.d/service_multinet/handle_gre.sh
 
 if [ "$BOX_TYPE" = "XB3" ] ; then
@@ -99,7 +100,7 @@ GRE_ARP_PROC=hotspot_arpd
 HOTSPOT_COMP=CcspHotspot
 ARP_NFQUEUE=0
 
-WAN_IF=erouter0
+WAN_IF=$(getWanInterfaceName)
 HANDLE_GRE_ASYNC="/tmp/.hotspot_path"
 
 AB_SSID_DELIM=':'
