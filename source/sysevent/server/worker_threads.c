@@ -86,6 +86,9 @@ Author: mark enright
 #include <ulog/ulog.h>
 #include "secure_wrapper.h"
 
+#define ACTIVATION_POLL_MIN_NSEC 100000L
+#define ACTIVATION_POLL_MAX_NSEC 20000000L
+
 static const char *emptystr = "";
 
 static void handle_client_send_failure(const int fd, const token_t who, const char *context)
@@ -413,17 +416,22 @@ static int _eval(char *const prog, const char *const name, const char *const val
                   }
                   int pid_slot = thread_get_id(worker_data_key) - 1;
                   waiting_pid[pid_slot].pid  = childpid;
-               waiting_pid[pid_slot].mark = 0;
+                  waiting_pid[pid_slot].mark = 0;
                   snprintf(waiting_pid[pid_slot].name, sizeof(waiting_pid[pid_slot].name), "%s <%s,%s>", prog, name, value);
                   int    done = 0;
+                  long poll_nsec = ACTIVATION_POLL_MIN_NSEC;
                   struct timespec sleep_time;
                   start = clock();
                   while (!done) {
-                     done = kill(childpid, 0);
+                     done = (-1 == kill(childpid, 0) && EPERM != errno);
                      if (!done) {
                         sleep_time.tv_sec  = 0;
-                        sleep_time.tv_nsec = 100000;
+                        sleep_time.tv_nsec = poll_nsec;
                         nanosleep(&sleep_time, NULL);
+                        poll_nsec *= 2;
+                        if (poll_nsec > ACTIVATION_POLL_MAX_NSEC) {
+                           poll_nsec = ACTIVATION_POLL_MAX_NSEC;
+                        }
                      }
                   }
                   end = clock();
