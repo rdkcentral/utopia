@@ -1115,6 +1115,13 @@ static int _syscfg_set (const char *ns, const char *name, const char *value, int
     syscfg_shm_ctx *ctx = syscfg_ctx;
     size_t namelen;
 
+    if (NULL == name || NULL == value ||
+        strpbrk(name, "=\r\n") != NULL ||
+        strpbrk(value, "\r\n") != NULL ||
+        (ns && strpbrk(ns, "=\r\n") != NULL)) {
+        return ERR_INVALID_PARAM;
+    }
+
     if (!nolock) {
         rw_lock(ctx);
     }
