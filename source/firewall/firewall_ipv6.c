@@ -373,7 +373,7 @@ int prepare_ipv6_firewall(const char *fw_file)
        do_ipflooddetectv6(filter_fp);
 	
 	/* XDNS - route dns req though dnsmasq */
-#ifdef XDNS_ENABLE
+#if defined(XDNS_ENABLE) && defined(_PLATFORM_IPQ_)
     do_dns_route(nat_fp, 6);
 #endif
 #ifdef INTEL_PUMA7
@@ -2337,21 +2337,6 @@ void do_ipv6_nat_table(FILE* fp)
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_devices");
 	fprintf(fp, ":%s - [0:0]\n", "prerouting_redirect");
 
-#ifdef DNS_FAILOVER_SUPPORT
-   /* Must precede other port-53 DNAT/REDIRECT rules (extender) to take effect */
-   prepare_unbound_nat_rules(fp, IP_V6);
-#endif
-
-#ifdef WAN_FAILOVER_SUPPORTED
-#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
-      redirect_dns_to_extender(fp,AF_INET6);
-#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
-#endif 
-
-#if defined(_WNXL11BWL_PRODUCT_REQ_) 
-   proxy_dns(fp,AF_INET6);
-#endif
-
 #ifdef MULTILAN_FEATURE
    prepare_multinet_prerouting_nat_v6(fp);
 #endif
@@ -2368,6 +2353,21 @@ void do_ipv6_nat_table(FILE* fp)
 #endif*/
    
    //zqiu: RDKB-7639: block device broken for IPv6
+   /* Order: XDNS, Unbound, extender/proxy port-53 redirects, then prerouting_devices */
+#ifdef XDNS_ENABLE
+   do_dns_route(fp, 6);
+#endif
+#ifdef DNS_FAILOVER_SUPPORT
+   prepare_unbound_nat_rules(fp, IP_V6);
+#endif
+#ifdef WAN_FAILOVER_SUPPORTED
+#if !defined(_PLATFORM_RASPBERRYPI_) && !defined(_PLATFORM_BANANAPI_R4_)
+   redirect_dns_to_extender(fp,AF_INET6);
+#endif //_PLATFORM_RASPBERRYPI_ && _PLATFORM_BANANAPI_R4_
+#endif
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+   proxy_dns(fp,AF_INET6);
+#endif
    fprintf(fp, "-A PREROUTING -i %s -j prerouting_devices\n", lan_ifname);  
 
    memset(IPv6, 0, INET6_ADDRSTRLEN);
