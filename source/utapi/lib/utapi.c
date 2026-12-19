@@ -7850,6 +7850,22 @@ int Utopia_SetDynamicDnsClientByIndex(UtopiaContext *ctx, unsigned long ulIndex,
     char tokenbuf[256];
     int index = ulIndex + 1;
 
+    if (DynamicDnsClient == NULL)
+        return ERR_INVALID_ARGS;
+
+    if (memchr(DynamicDnsClient->Username, '\0', sizeof(DynamicDnsClient->Username)) == NULL)
+        return ERR_INVALID_VALUE;
+
+    /* Permit a legacy username only when shifting the next saved client. */
+    if (strchr(DynamicDnsClient->Username, '\'') != NULL)
+    {
+        char saved_username[sizeof(DynamicDnsClient->Username)] = {0};
+        Utopia_GetIndexed(ctx, UtopiaValue_DynamicDnsClient_Username, ulIndex + 2,
+                          saved_username, sizeof(saved_username));
+        if (strcmp(DynamicDnsClient->Username, saved_username) != 0)
+            return ERR_INVALID_VALUE;
+    }
+
     snprintf(tokenbuf, sizeof(tokenbuf), "arddnsclient_%d", index);
     UTOPIA_SETINDEXED_NORETURN(ctx, UtopiaValue_DynamicDnsClient, index, tokenbuf);
 
@@ -7873,14 +7889,16 @@ int Utopia_SetDynamicDnsClientInsAndAliasByIndex(UtopiaContext *ctx, unsigned lo
 
 int Utopia_AddDynamicDnsClient(UtopiaContext *ctx, const DynamicDnsClient_t *DynamicDnsClient)
 {
-    int index;
+    int index, rc;
 
     Utopia_GetNumberOfDynamicDnsClient(ctx, &index);
 
+    rc = Utopia_SetDynamicDnsClientByIndex(ctx, index, DynamicDnsClient);
+    if (rc != SUCCESS)
+        return rc;
+
     g_DynamicDnsClientCount++;
     UTOPIA_SETINT_NORETURN(ctx, UtopiaValue_DynamicDnsClientCount, g_DynamicDnsClientCount);
-
-    Utopia_SetDynamicDnsClientByIndex(ctx, index, DynamicDnsClient);
 
     return 0;
 }
