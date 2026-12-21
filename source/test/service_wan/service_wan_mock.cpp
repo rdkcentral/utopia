@@ -18,6 +18,9 @@
 **************************************************************************/
 
 #include "service_wan_mock.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 class service_wan_test : public ::testing::Test
 {
@@ -920,7 +923,16 @@ TEST_F(service_wan_test, DhcpStopFailsButDhcpStartIsCalled)
     const char* ifname = "eth0";
     const char* DHCPC_PID_FILE = "/tmp/udhcpc.erouter0.pid";
     const char* LOG_FILE = "/tmp/udhcp.log";
-    FILE *fp = fopen(DHCPC_PID_FILE, "wb") ;
+    int fd = open(DHCPC_PID_FILE, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE *fp = nullptr;
+    if (fd >= 0)
+    {
+        fp = fdopen(fd, "wb");
+        if (fp == nullptr)
+        {
+            close(fd);
+        }
+    }
     char pid_str[10];
     int pid = -1;
     memset(pid_str, 0, sizeof(pid_str));
@@ -981,7 +993,8 @@ TEST_F(service_wan_test, Test_wan_dhcp_renew)
     memset(&sw, 0, sizeof(sw));
     sw.sefd = 1;
     sw.setok = 2;
-    FILE * fp = fopen("/tmp/udhcpc.erouter0.pid", "wb");
+    int pid_fd = open("/tmp/udhcpc.erouter0.pid", O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE * fp = (pid_fd >= 0) ? fdopen(pid_fd, "wb") : nullptr;
     char pid_str[10];
     int pid = -1;
     memset(pid_str, 0, sizeof(pid_str));
@@ -1045,9 +1058,9 @@ protected:
     void TearDown() override
     {
         setenv("PATH", oldPath.c_str(), 1);
-        unlink(logfile.c_str());
-        unlink((dir + "/ip").c_str());
-        rmdir(dir.c_str());
+        syscall(SYS_unlinkat, AT_FDCWD, logfile.c_str(), 0);
+        syscall(SYS_unlinkat, AT_FDCWD, (dir + "/ip").c_str(), 0);
+        syscall(SYS_unlinkat, AT_FDCWD, dir.c_str(), AT_REMOVEDIR);
     }
 
     std::vector<std::string> commands()
