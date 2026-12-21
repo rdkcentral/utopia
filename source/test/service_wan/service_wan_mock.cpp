@@ -1002,9 +1002,10 @@ TEST_F(service_wan_test, Test_wan_dhcp_renew)
 #include <map>
 #include <string>
 #include <vector>
-#include <fstream>
 #include <sstream>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
 
 using ::testing::AnyNumber;
 using ::testing::Invoke;
@@ -1024,8 +1025,10 @@ protected:
         dir = tmpl;
         logfile = dir + "/ip.log";
         /* Fake ip(8) that records its arguments, so the real fork/exec path runs safely */
-        std::ofstream(dir + "/ip") << "#!/bin/sh\necho \"$@\" >> " << logfile << "\n";
-        chmod((dir + "/ip").c_str(), 0755);
+        /* Written via the shell because write() is mocked in this binary */
+        std::string mk = "printf '#!/bin/sh\\necho \"$@\" >> " + logfile + "\\n' > " + dir +
+                         "/ip && chmod 755 " + dir + "/ip";
+        ASSERT_EQ(system(mk.c_str()), 0);
         const char *p = getenv("PATH");
         oldPath = p ? p : "";
         setenv("PATH", (dir + ":" + oldPath).c_str(), 1);
@@ -1049,8 +1052,17 @@ protected:
 
     std::vector<std::string> commands()
     {
+        /* Raw syscalls: libc read()/open() may be intercepted by the mock libraries */
+        std::string data;
+        long fd = syscall(SYS_openat, AT_FDCWD, logfile.c_str(), O_RDONLY);
+        if (fd >= 0) {
+            char buf[256];
+            long n;
+            while ((n = syscall(SYS_read, fd, buf, sizeof(buf))) > 0) data.append(buf, n);
+            syscall(SYS_close, fd);
+        }
         std::vector<std::string> v;
-        std::ifstream in(logfile);
+        std::istringstream in(data);
         std::string l;
         while (std::getline(in, l)) v.push_back(l);
         return v;
