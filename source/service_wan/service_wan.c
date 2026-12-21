@@ -227,7 +227,7 @@ STATIC int wan_static_stop(struct serv_wan *sw);
  * group is left empty and -1 is returned, while the other group stays usable
  * so teardown can still do the cleanup that does not depend on it.
  */
-static int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
+STATIC int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
                                 size_t prefix_len, char *rule_from,
                                 size_t rule_from_len, char *gw, size_t gw_len)
 {
