@@ -271,9 +271,10 @@ else
 fi
 
 #ForwardSSH debug print
-ForwardSSH=`syscfg get ForwardSSH`
+#utopia-develop_High_013
+ForwardSSH=$(syscfg get ForwardSSH)
 Log_file="/rdklogs/logs/FirewallDebug.txt"
-if $ForwardSSH;then
+if [ "$ForwardSSH" = "true" ]; then
    echo "SSH: Forward SSH changed to enabled" >> $Log_file
 else
    echo "SSH: Forward SSH changed to disabled" >> $Log_file
