@@ -87,10 +87,17 @@ protected:
 
 TEST_F(service_wan_test, Test_usage)
 {
-    FILE* temp_stderr = freopen("test_stderr.txt", "w", stderr);
-    EXPECT_NE(temp_stderr, nullptr) << "Failed to redirect stderr";
-    logfptr = fopen("test_logfptr.txt", "w");
+    int stderr_fd = open("test_stderr.txt", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_NE(stderr_fd, -1) << "Failed to open stderr redirection file";
+    ASSERT_NE(dup2(stderr_fd, STDERR_FILENO), -1) << "Failed to redirect stderr";
+    close(stderr_fd);
+    FILE* temp_stderr = stderr;
+
+    int log_fd = open("test_logfptr.txt", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_NE(log_fd, -1) << "Failed to open log file descriptor";
+    logfptr = fdopen(log_fd, "w");
     EXPECT_NE(logfptr, nullptr) << "Failed to open log file";
+
     EXPECT_CALL(*g_fileIOMock, fclose(temp_stderr)).WillOnce(Return(0));
     EXPECT_CALL(*g_fileIOMock, fclose(logfptr)).WillOnce(Return(0));
     usage();
@@ -518,7 +525,11 @@ TEST_F(service_wan_test, Test_route_deconfig)
 TEST_F(service_wan_test, Test_checkFileExists)
 {
     const char* fname = "/tmp/test.txt";
-    FILE *fp = fopen(fname, "w+") ;
+    int fd = open(fname, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE *fp = (fd >= 0) ? fdopen(fd, "w+") : NULL;
+    if (fd >= 0 && fp == NULL) {
+        close(fd);
+    }
     if(fp != NULL) {
         EXPECT_CALL(*g_fileIOMock, fclose(NotNull()))
         .Times(1)
