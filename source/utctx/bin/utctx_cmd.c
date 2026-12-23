@@ -49,9 +49,28 @@ static void usage()
            );
 }
 
+/* High_043: Namespace and key components become shell variable names. */
+static int s_UTCTX_ValidName(const char *name, size_t length)
+{
+    return length > 0 &&
+        strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") >= length;
+}
+
 static int s_UTCTX_BatchGet(UtopiaContext* pCtx, char** ppszArgs, int iArgCount)
 {
     int i;
+
+    for (i = 0; i < iArgCount; ++i)
+    {
+        const char *separator = strstr(ppszArgs[i], "::");
+        const char *name = separator ? separator + 2 : ppszArgs[i];
+        if (!s_UTCTX_ValidName(name, strlen(name)) ||
+            (separator && !s_UTCTX_ValidName(ppszArgs[i], separator - ppszArgs[i])))
+        {
+            fprintf(stderr, "utctx_cmd: Invalid namespace or key for shell output\n");
+            return 1;
+        }
+    }
 
     for (i = 0; i < iArgCount; ++i)
     {
@@ -75,12 +94,21 @@ static int s_UTCTX_BatchGet(UtopiaContext* pCtx, char** ppszArgs, int iArgCount)
 
         if (pszNamespace)
         {
-            printf("SYSCFG_%s_%s='%s'\n", pszNamespace, pszName, pszBuf);
+            printf("SYSCFG_%s_%s='", pszNamespace, pszName);
         }
         else
         {
-            printf("SYSCFG_%s='%s'\n", pszName, pszBuf);
+            printf("SYSCFG_%s='", pszName);
         }
+        /* High_043: Escape single quotes before service scripts evaluate these values. */
+        for (const char *p = pszBuf; *p; ++p)
+        {
+            if (*p == '\'')
+                fputs("'\\''", stdout);
+            else
+                putchar(*p);
+        }
+        fputs("'\n", stdout);
     }
 
     return 0;

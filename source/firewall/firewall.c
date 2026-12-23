@@ -9000,14 +9000,14 @@ static int do_device_based_parcon(FILE *natFp, FILE* filterFp)
              siteIndex++;
              if(convert_url_to_hex_fmt(token, hexUrl) != NULL) {
 
-                 //if Host: XXX is found, DROP and send spoof HTTP redirect in nfqueue handler
-                 fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url %s -j MARK --set-mark 0x%x\n", ins_num, token, insNum);
+                 /* High_045: Keep keyword phrases in a single quoted rule argument. */
+                 fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url \"%s\" -j MARK --set-mark 0x%x\n", ins_num, token, insNum);
 
                  if(HTTP_GET_QUEUE_NUM_START == HTTP_GET_QUEUE_NUM_END)
-                     fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url %s -j NFQUEUE --queue-num %d\n", \
+                     fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url \"%s\" -j NFQUEUE --queue-num %d\n", \
                                                                 ins_num, token, HTTP_GET_QUEUE_NUM_START);
                  else
-                     fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url %s -j NFQUEUE --queue-balance %d:%d\n", \
+                     fprintf(filterFp, "-A lan2wan_http_nfqueue_%s -m webstr --url \"%s\" -j NFQUEUE --queue-balance %d:%d\n", \
                                                                 ins_num, token, HTTP_GET_QUEUE_NUM_START, HTTP_GET_QUEUE_NUM_END);
 
                  fprintf(filterFp, "-A wan2lan_dnsr_nfqueue_%s -m string --algo kmp --hex-string \"|%s|\" -j MARK --set-mark 0x%x\n", \

@@ -1124,7 +1124,8 @@ int compute_global_ip(char *prefix, char *if_name, char *ipv6_addr, unsigned int
  */
 STATIC void report_no_prefix(int i)
 {
-    vsystem("%s %d", EROUTER_NO_PREFIX_MESSAGE, i);
+    /* High_049: Keep trusted shell syntax in the literal format, not a string argument. */
+    vsystem(EROUTER_NO_PREFIX_MESSAGE " %d", i);
 }
 
 /*

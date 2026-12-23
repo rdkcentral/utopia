@@ -3140,9 +3140,36 @@ static int s_getportfwdrange (UtopiaContext *ctx, int index, portFwdRange_t *por
     return SUCCESS;
 }
 
+/* High_042: Validate IP literals before storing port-forwarding rule values. */
+static int s_validateportfwdrange(const portFwdRange_t *portmap)
+{
+    struct in_addr ipv4;
+    struct in6_addr ipv6;
+
+    /* Firewall restore values must be complete IP literals, not rule fragments. */
+    if (!portmap ||
+        strnlen(portmap->dest_ip, sizeof(portmap->dest_ip)) == sizeof(portmap->dest_ip) ||
+        inet_pton(AF_INET, portmap->dest_ip, &ipv4) != 1 ||
+        strnlen(portmap->public_ip, sizeof(portmap->public_ip)) == sizeof(portmap->public_ip) ||
+        (portmap->public_ip[0] && inet_pton(AF_INET, portmap->public_ip, &ipv4) != 1) ||
+        strnlen(portmap->dest_ipv6, sizeof(portmap->dest_ipv6)) == sizeof(portmap->dest_ipv6) ||
+        (portmap->dest_ipv6[0] && strcmp(portmap->dest_ipv6, "x") != 0 &&
+         strcmp(portmap->dest_ipv6, "0") != 0 &&
+         inet_pton(AF_INET6, portmap->dest_ipv6, &ipv6) != 1))
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid port forwarding IP address", __FUNCTION__);
+        return ERR_INVALID_IP;
+    }
+    return SUCCESS;
+}
+
 static int s_setportfwdrange (UtopiaContext *ctx, int index, portFwdRange_t *portmap)
 {
     char port_range[32];
+    int rc = s_validateportfwdrange(portmap);
+
+    if (rc != SUCCESS)
+        return rc;
 
     UTOPIA_SETINDEXEDBOOL(ctx, UtopiaValue_PFR_Enabled, index, portmap->enabled);
     UTOPIA_SETINDEXEDBOOL(ctx, UtopiaValue_PFR_PrevRuleEnabledState, index, portmap->prevRuleEnabledState );
@@ -3199,14 +3226,9 @@ int Utopia_SetPortForwardingRange (UtopiaContext *ctx, int count, portFwdRange_t
         {
             return ERR_INVALID_VALUE;
         }
-        if(!IsValid_IPAddr(fwdinfo[i].dest_ip))
-        {
-            return ERR_INVALID_IP;       
-        }
-        if(fwdinfo[i].public_ip[0] != 0 && !IsValid_IPAddr(fwdinfo[i].public_ip))
-        {
-            return ERR_INVALID_IP;       
-        }
+        int rc = s_validateportfwdrange(&fwdinfo[i]);
+        if (rc != SUCCESS)
+            return rc;
     }
 
     Utopia_GetInt(ctx, UtopiaValue_Firewall_PFRCount, &old_count);
@@ -3266,6 +3288,10 @@ int Utopia_GetPortForwardingRange (UtopiaContext *ctx, int *count, portFwdRange_
 int Utopia_AddPortForwardingRange (UtopiaContext *ctx, portFwdRange_t *portmap)
 {
     int count = 0;
+    int rc = s_validateportfwdrange(portmap);
+
+    if (rc != SUCCESS)
+        return rc;
     Utopia_GetInt(ctx, UtopiaValue_Firewall_PFRCount, &count);
 
     if (portmap->rule_id < 0)
@@ -3276,14 +3302,6 @@ int Utopia_AddPortForwardingRange (UtopiaContext *ctx, portFwdRange_t *portmap)
     {
         s_setportfwdrange_ruleid(ctx, count+1, count+1);
         s_setportfwdrange(ctx, count+1, portmap);
-    }
-    else if(!IsValid_IPAddr(portmap->dest_ip))
-    {
-        return ERR_INVALID_IP;       
-    }
-    else if(portmap->public_ip[0] != 0 && !IsValid_IPAddr(portmap->dest_ip))
-    {
-        return ERR_INVALID_IP;       
     }
     else
     {
@@ -3335,8 +3353,7 @@ int Utopia_SetPortForwardingRangeByIndex (UtopiaContext *ctx, int index, portFwd
     {
         return ERR_ITEM_NOT_FOUND;
     }
-    s_setportfwdrange(ctx, index+1, fwdinfo);
-    return SUCCESS;
+    return s_setportfwdrange(ctx, index+1, fwdinfo);
 }
 
 int Utopia_DelPortForwardingRangeByIndex (UtopiaContext *ctx, int index)
@@ -3397,9 +3414,7 @@ int Utopia_SetPortForwardingRangeByRuleId (UtopiaContext *ctx, portFwdRange_t *f
         return ERR_ITEM_NOT_FOUND;
     }
 
-    s_setportfwdrange(ctx, index, fwdinfo);
-
-    return SUCCESS;
+    return s_setportfwdrange(ctx, index, fwdinfo);
 }
 
 
@@ -6815,6 +6830,14 @@ int Utopia_Set_DeviceTime_NTPServer(UtopiaContext *ctx, char *server, int index)
      return ERR_UTCTX_INIT;
   }
 
+  /* High_043: Only hostname/IP characters may reach the NTP service configuration. */
+  if (strnlen(server, UTOPIA_TR181_PARAM_SIZE) == UTOPIA_TR181_PARAM_SIZE ||
+      server[strspn(server, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.:_-")] != '\0')
+  {
+      ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid NTP server", __FUNCTION__);
+      return ERR_INVALID_ARGS;
+  }
+
   char tmp_server[UTOPIA_TR181_PARAM_SIZE] = {0};
 
   if('\0' == server[0])
@@ -6898,6 +6921,14 @@ int Utopia_Set_DeviceTime_LocalTZ(UtopiaContext *ctx, char *tz)
     if (NULL == ctx || NULL == tz)
     {
         return ERR_UTCTX_INIT;
+    }
+
+    /* High_043: Preserve TZ names while excluding shell/control characters. */
+    if (strnlen(tz, UTOPIA_TR181_PARAM_SIZE1) == UTOPIA_TR181_PARAM_SIZE1 ||
+        tz[strspn(tz, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-:.,/<>")] != '\0')
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid time zone", __FUNCTION__);
+        return ERR_INVALID_ARGS;
     }
 
     UTOPIA_SET(ctx, UtopiaValue_TZ, tz);

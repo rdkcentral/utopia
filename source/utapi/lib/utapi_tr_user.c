@@ -50,6 +50,21 @@
 
 static int g_IndexMapUser[MAX_NUM_INSTANCES+1] = {-1};
 
+/* High_046: Validate credentials before any transaction or Linux account changes. */
+static int s_validate_user(const userCfg_t *user)
+{
+    if (!user ||
+        strnlen(user->Username, sizeof(user->Username)) == sizeof(user->Username) ||
+        strnlen(user->Password, sizeof(user->Password)) == sizeof(user->Password) ||
+        strpbrk(user->Username, "\r\n:\\") ||
+        strpbrk(user->Password, "\r\n:\\"))
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid user credential record", __FUNCTION__);
+        return ERR_INVALID_ARGS;
+    }
+    return SUCCESS;
+}
+
 int Utopia_GetNumOfUsers(UtopiaContext *ctx)
 {
     int cnt = 0;
@@ -146,9 +161,11 @@ int Utopia_AddUser(UtopiaContext *ctx, void *pUserCfg)
 
     count = Utopia_GetNumOfUsers(ctx);
     ulIndex = count;
+    int rc = Utopia_SetUserByIndex(ctx,ulIndex,pUserCfg_t);
+    if (rc != SUCCESS)
+        return rc;
     g_IndexMapUser[pUserCfg_t->InstanceNumber] = ulIndex;
     Utopia_SetIndexedInt(ctx, UtopiaValue_UserIndx_InsNum, (ulIndex + 1) ,pUserCfg_t->InstanceNumber);
-    Utopia_SetUserByIndex(ctx,ulIndex,pUserCfg_t);
     Utopia_SetNumOfUsers(ctx,(count + 1));
 
     return SUCCESS;
@@ -158,7 +175,7 @@ int Utopia_DelUser(UtopiaContext *ctx, unsigned long ulInstanceNumber)
 {
     int count = 0;
     unsigned long ulIndex = 0;
-    userCfg_t userCfg;
+    userCfg_t *rows;
 
     if(NULL == ctx){
         return ERR_INVALID_ARGS;
@@ -168,45 +185,84 @@ int Utopia_DelUser(UtopiaContext *ctx, unsigned long ulInstanceNumber)
     ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: ********Entered ****** !!!", __FUNCTION__);
 #endif
 
-    if(0 == ulInstanceNumber)
+    if(0 == ulInstanceNumber || ulInstanceNumber > MAX_NUM_INSTANCES)
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid user instance", __FUNCTION__);
         return ERR_INVALID_ARGS;
+    }
     ulIndex = g_IndexMapUser[ulInstanceNumber];
 
     count = Utopia_GetNumOfUsers(ctx);
+    if (count <= 0 || ulIndex >= (unsigned long)count)
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid user index", __FUNCTION__);
+        return ERR_INVALID_ARGS;
+    }
+    size_t row_count = count-ulIndex;
+    rows = calloc(row_count, sizeof(*rows));
+    if (!rows)
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Cannot allocate user rows", __FUNCTION__);
+        return ERR_INSUFFICIENT_MEM;
+    }
+    /* High_046: Snapshot and validate all affected users before irreversible changes. */
+    for (size_t i = 0; i < row_count; ++i)
+    {
+        int rc = Utopia_GetUserByIndex(ctx, ulIndex+i, &rows[i]);
+        if (rc == SUCCESS)
+            rc = s_validate_user(&rows[i]);
+        if (rc == SUCCESS && i > 0)
+        {
+            int instance = 0;
+            rc = Utopia_GetIndexedInt(ctx, UtopiaValue_UserIndx_InsNum, ulIndex+i+1, &instance);
+            if (rc == SUCCESS && (instance <= 0 || instance > MAX_NUM_INSTANCES))
+            {
+                ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid stored user instance", __FUNCTION__);
+                rc = ERR_INVALID_ARGS;
+            }
+            rows[i].InstanceNumber = instance;
+        }
+        if (rc != SUCCESS)
+        {
+            free(rows);
+            return rc;
+        }
+    }
     count = count - 1;
     Utopia_SetNumOfUsers(ctx,count);
-    Utopia_GetUserByIndex(ctx,ulIndex,&userCfg);
 
     /* Delete user from Linux DB if user is added there */
-    if((TRUE == userCfg.bEnabled) && (TRUE == userCfg.RemoteAccessCapable)) {
+    if((TRUE == rows[0].bEnabled) && (TRUE == rows[0].RemoteAccessCapable)) {
 	if( (access( "/usr/sbin/deluser", F_OK ) != -1) || (access( "/usr/bin/deluser", F_OK ) != -1) ) {
-		v_secure_system("deluser %s",userCfg.Username);
+		v_secure_system("deluser %s",rows[0].Username);
 	}
     }
 
-    if(count != 0)
+    for (size_t i = 1; i < row_count; ++i)
     {
-       ulIndex++;
-       for(;ulIndex <= count; ulIndex++)
-       {
-          Utopia_GetUserByIndex(ctx,ulIndex,&userCfg);
-          Utopia_GetIndexedInt(ctx,UtopiaValue_UserIndx_InsNum,(ulIndex + 1), (int *)&userCfg.InstanceNumber);
-          Utopia_SetIndexedInt(ctx,UtopiaValue_UserIndx_InsNum,ulIndex, userCfg.InstanceNumber);
-
-          g_IndexMapUser[userCfg.InstanceNumber] = (ulIndex - 1);
-
-          Utopia_SetUserByIndex(ctx,(ulIndex - 1),&userCfg);
+        unsigned long destination = ulIndex+i-1;
+        int rc = Utopia_SetUserByIndex(ctx, destination, &rows[i]);
+        if (rc != SUCCESS)
+        {
+            free(rows);
+            return rc;
         }
-        /* Now unset the last index */
-        Utopia_UnsetIndexed(ctx,UtopiaValue_UserIndx_InsNum,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_UserName,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_Password,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_User_Language,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_User_Enabled,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_User_RemoteAccess,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_User_Access_Permissions,ulIndex);
-        Utopia_UnsetIndexed(ctx,UtopiaValue_HashPassword,ulIndex);
+        Utopia_SetIndexedInt(ctx, UtopiaValue_UserIndx_InsNum, destination+1, rows[i].InstanceNumber);
+        g_IndexMapUser[rows[i].InstanceNumber] = destination;
     }
+    g_IndexMapUser[ulInstanceNumber] = -1;
+    free(rows);
+
+    /* Now unset the last index */
+    ulIndex = count+1;
+    Utopia_UnsetIndexed(ctx,UtopiaValue_UserIndx_InsNum,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_UserName,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_Password,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_User_Language,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_User_Enabled,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_User_RemoteAccess,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_User_Access_Permissions,ulIndex);
+    Utopia_UnsetIndexed(ctx,UtopiaValue_HashPassword,ulIndex);
 
     return SUCCESS;
 }
@@ -229,8 +285,7 @@ int Utopia_SetUserCfg(UtopiaContext *ctx, void *pUserCfg)
         return ERR_INVALID_ARGS;
 
     ulIndex = g_IndexMapUser[pUserCfg_t->InstanceNumber];
-    Utopia_SetUserByIndex(ctx,ulIndex,pUserCfg_t);
-    return SUCCESS;
+    return Utopia_SetUserByIndex(ctx,ulIndex,pUserCfg_t);
 }
 
 int Utopia_SetUserValues(UtopiaContext *ctx, unsigned long ulIndex, unsigned long ulInstanceNumber)
@@ -282,6 +337,16 @@ int Utopia_SetUserByIndex(UtopiaContext *ctx, unsigned long ulIndex, userCfg_t *
 #ifdef _DEBUG_
     ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: ********Entered ****** !!!", __FUNCTION__);
 #endif
+
+    /* High_046: Reject record delimiters and echo escapes that could add password records. */
+    if (!ctx)
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid user credential record", __FUNCTION__);
+        return ERR_INVALID_ARGS;
+    }
+    int rc = s_validate_user(pUserCfg_t);
+    if (rc != SUCCESS)
+        return rc;
 
     /* First delete the old username from Linux if its already there */
     /* This is required to take care of the change in username itself */

@@ -81,7 +81,9 @@ void psmGet(void *bus_handle, char *pParamName, char *pParamValue, size_t len);
 /**
 * @brief Execute a shell command with printf-style formatting.
 *
-* This function constructs a shell command from a format string and variable arguments, then executes it using system().
+* High_049: Only trusted literal formats are supported (%s, %d and %%). String arguments
+* must contain only ASCII letters, digits, underscore, dot, slash, colon or hyphen.
+* Shell syntax is permitted in the trusted format, never in string arguments.
 *
 * @param[in] fmt - Format string for the command (printf-style).
 * @param[in] ... - Variable arguments corresponding to format specifiers in fmt.
