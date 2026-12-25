@@ -66,6 +66,8 @@
 #include <pthread.h>
 #include <arpa/inet.h>
 #include <ctype.h>   // for isspace
+#include <fcntl.h>
+#include <sys/stat.h>
 #include "syseventd.h"
 #include <unistd.h>
 #include "dataMgr.h"
@@ -187,47 +189,6 @@ static int free_data_elements(void)
       printf("Thread %d Releasing mutex: data_elements\n", id);
    )
    pthread_mutex_unlock(&global_data_elements.mutex);
-   return(0);
-}
-
-/*
- * Procedure     : show_all_data_elements
- * Purpose       : print the tuples to a file
- * Parameters    :
- *     fp          : An open file pointer
- * Return Value  :
- *     none
- */
- static int show_all_data_elements(FILE *fp)
-{
-   unsigned int i;
-   for (i=0; i<global_data_elements.max_elements; i++) {
-      data_element_t *cur_element;
-
-      cur_element = &((global_data_elements.elements)[i]);
-
-      if (0 != cur_element->used && NULL != cur_element->name) {
-          if (!cur_element->value_length)
-          {
-              fprintf(fp, "< %-55s %-50s 0x%x  0x%x %x >\n",
-                      cur_element->name,
-                      cur_element->value,
-                      cur_element->options,
-                      cur_element->source,
-                      cur_element->tid);
-          }
-          else
-          {
-              fprintf(fp, "< %-55s %-80s 0x%x  0x%x %x >\n",
-                      cur_element->name,
-                      "use cmd `sysevent getdata <name>`, cmd output -> /tmp/getdata.bin",
-                      cur_element->options,
-                      cur_element->source,
-                      cur_element->tid);
-
-          }
-      }
-   }
    return(0);
 }
 
@@ -881,44 +842,6 @@ char *DATA_MGR_get_bin(char *name, char *value_buf, int *buf_size)
    return(value_buf);
 }
 
-
-/*
- * Procedure     : DATA_MGR_show
- * Purpose       : Print the value of a all data item
- * Parameters    :
- *    file           : name of the file to dump the values to
- * Return Value  :
- *     0
- */
-int DATA_MGR_show(char *file)
-{
-   if (!DATA_MGR_inited) {
-      return(0);
-   }
-
-   FILE *fp = fopen(file, "w");
-   if (NULL == fp) {
-      return(0);
-   }
-
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Attempting to get mutex: data_elements\n", id);
-   )
-   pthread_mutex_lock(&global_data_elements.mutex);
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Got mutex: data_elements\n", id);
-   )
-   show_all_data_elements(fp);
-   fclose(fp);
-   SE_INC_LOG(MUTEX,
-      int id = thread_get_id(worker_data_key);
-      printf("Thread %d Releasing mutex: data_elements\n", id);
-   )
-   pthread_mutex_unlock(&global_data_elements.mutex);
-   return(0);
-}
 
 /*
  * Procedure     : DATA_MGR_set
@@ -1710,6 +1633,75 @@ int DATA_MGR_set_async_external_executable(char *name, token_t owner, action_fla
    )
    pthread_mutex_unlock(&global_data_elements.mutex);
    return(rc);
+}
+
+static int show_all_data_elements(FILE *fp)
+{
+   unsigned int i;
+   for (i = 0; i < global_data_elements.max_elements; i++) {
+      data_element_t *cur_element = &global_data_elements.elements[i];
+
+      if (cur_element->used && cur_element->name != NULL) {
+         if (!cur_element->value_length) {
+            fprintf(fp, "< %-55s %-50s 0x%x  0x%x %x >\n",
+                    cur_element->name,
+                    cur_element->value,
+                    cur_element->options,
+                    cur_element->source,
+                    cur_element->tid);
+         } else {
+            fprintf(fp, "< %-55s %-80s 0x%x  0x%x %x >\n",
+                    cur_element->name,
+                    "use cmd `sysevent getdata <name>`, cmd output -> /tmp/getdata.bin",
+                    cur_element->options,
+                    cur_element->source,
+                    cur_element->tid);
+         }
+      }
+   }
+   return ferror(fp) ? ERR_SYSTEM : 0;
+}
+
+int DATA_MGR_show(void)
+{
+   static const char dump_file[] = "/tmp/sysevent_dump.txt";
+   struct stat file_stat;
+   FILE *fp;
+   int fd;
+   int rc;
+
+   if (!DATA_MGR_inited) {
+      return ERR_NOT_INITED;
+   }
+
+   fd = open(dump_file, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, S_IRUSR | S_IWUSR);
+   if (fd == -1) {
+      return ERR_SYSTEM;
+   }
+
+   if (fstat(fd, &file_stat) == -1 || !S_ISREG(file_stat.st_mode) ||
+       file_stat.st_uid != geteuid() || file_stat.st_nlink != 1 ||
+       fchmod(fd, S_IRUSR | S_IWUSR) == -1 ||
+       ftruncate(fd, 0) == -1) {
+      close(fd);
+      return ERR_SYSTEM;
+   }
+
+   fp = fdopen(fd, "w");
+   if (fp == NULL) {
+      close(fd);
+      return ERR_SYSTEM;
+   }
+
+   pthread_mutex_lock(&global_data_elements.mutex);
+   rc = show_all_data_elements(fp);
+   pthread_mutex_unlock(&global_data_elements.mutex);
+
+   if (fclose(fp) == EOF) {
+      rc = ERR_SYSTEM;
+   }
+
+   return rc;
 }
 
 /*
