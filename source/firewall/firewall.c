@@ -2300,6 +2300,36 @@ static int bIsContainerEnabled( void)
     return isContainerEnabled;
  }
 
+#if defined(MULTILAN_FEATURE) || defined(CONFIG_KERNEL_NETFILTER_XT_TARGET_CT)
+/*
+ *  Procedure     : is_active_multinet_instance
+ *  Purpose       : check whether an ipv4 instance from "ipv4-instances" is a
+ *                  multinet instance to write rules for, that is, it is not
+ *                  the primary LAN instance and its status is "up"
+ *  Parameters    :
+ *    inst         : The ipv4 instance number
+ *    primary_inst : The primary LAN ipv4 instance number
+ * Return Values  :
+ *    1           : The instance is not the primary LAN instance and is up
+ *    0           : Otherwise
+ */
+static int is_active_multinet_instance (const char *inst, const char *primary_inst)
+{
+    char net_query[MAX_QUERY];
+    char net_resp[MAX_QUERY];
+
+    // Skip primary LAN instance, it is handled elsewhere
+    if (strcmp(primary_inst, inst) == 0)
+        return 0;
+
+    snprintf(net_query, sizeof(net_query), "ipv4_%s-status", inst);
+    net_resp[0] = 0;
+    sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
+
+    return (strcmp("up", net_resp) == 0);
+}
+#endif
+
 #if defined(CONFIG_KERNEL_NETFILTER_XT_TARGET_CT)
 /*
  *  Procedure     : prepare_multinet_prerouting_raw
@@ -2334,14 +2364,7 @@ static int prepare_multinet_prerouting_raw (FILE *raw_fp)
         if (!isMultiLANL3Instance(atoi(tok)))
           continue;
 
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ifname", tok);
@@ -5755,14 +5778,7 @@ static int do_multinet_lan2self_attack (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
@@ -5940,14 +5956,7 @@ static int do_multinet_lan2self_by_wanip (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
@@ -6213,14 +6222,7 @@ static int do_multinet_wan2self_attack (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
@@ -10259,14 +10261,7 @@ static int do_multinet_lan2wan_disable (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
@@ -10818,14 +10813,7 @@ static int do_multinet_wan2lan_disable (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
@@ -11189,14 +11177,7 @@ static int prepare_multinet_prerouting_nat (FILE *nat_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ifname", tok);
@@ -11238,14 +11219,7 @@ static int prepare_multinet_postrouting_nat (FILE *nat_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ifname", tok);
@@ -11395,14 +11369,7 @@ static int prepare_multinet_filter_output (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ifname", tok);
@@ -12115,14 +12082,7 @@ static int prepare_multinet_disabled_ipv4_firewall (FILE *filter_fp)
     tok = strtok(inst_resp, " ");
 
     if (tok) do {
-        // Skip primary LAN instance, it is handled elsewhere
-        if (strcmp(primary_inst,tok) == 0)
-            continue;
-
-        snprintf(net_query, sizeof(net_query), "ipv4_%s-status", tok);
-        net_resp[0] = 0;
-        sysevent_get(sysevent_fd, sysevent_token, net_query, net_resp, sizeof(net_resp));
-        if (strcmp("up", net_resp) != 0)
+        if (!is_active_multinet_instance(tok, primary_inst))
             continue;
 
         snprintf(net_query, sizeof(net_query), "ipv4_%s-ipv4addr", tok);
