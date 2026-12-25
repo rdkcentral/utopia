@@ -135,10 +135,44 @@ int Utopia_GetBlkURLByIndex(UtopiaContext *ctx, unsigned long ulIndex, blkurl_t 
     return 0;
 }
 
+/* High_045: Reject characters that could escape an iptables-restore rule token. */
+static int s_valid_rule_token(const char *value, size_t size, int allow_spaces)
+{
+    size_t i;
+    for (i = 0; i < size && value[i]; ++i)
+    {
+        unsigned char ch = (unsigned char)value[i];
+        if (ch < ' ' || (ch == ' ' && !allow_spaces) ||
+            ch >= 127 || ch == '"' || ch == '\\' || ch == '\'')
+            return 0;
+    }
+    return i < size;
+}
+
+static int s_validate_blkurl(const blkurl_t *blkurl)
+{
+    /* High_045: Validate these fields before embedding them in firewall rules. */
+    if (!blkurl ||
+        !s_valid_rule_token(blkurl->site, sizeof(blkurl->site),
+                           strncasecmp(blkurl->block_method, "KEYWD", 5) == 0) ||
+        !s_valid_rule_token(blkurl->start_time, sizeof(blkurl->start_time), 0) ||
+        !s_valid_rule_token(blkurl->end_time, sizeof(blkurl->end_time), 0) ||
+        !s_valid_rule_token(blkurl->block_days, sizeof(blkurl->block_days), 0))
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid blocked site rule", __FUNCTION__);
+        return ERR_INVALID_ARGS;
+    }
+    return SUCCESS;
+}
+
 int Utopia_SetBlkURLByIndex(UtopiaContext *ctx, unsigned long ulIndex, const blkurl_t *blkurl)
 {
     char tokenbuf[64];
     int index = ulIndex+1;
+    int rc = s_validate_blkurl(blkurl);
+
+    if (rc != SUCCESS)
+        return rc;
 
     snprintf(tokenbuf, sizeof(tokenbuf), "pcms_%d", index);
     Utopia_SetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteBlocked, index, tokenbuf);
@@ -171,14 +205,16 @@ int Utopia_SetBlkURLInsAndAliasByIndex(UtopiaContext *ctx, unsigned long ulIndex
 
 int Utopia_AddBlkURL(UtopiaContext *ctx, const blkurl_t *blkurl)
 {
-    int index;
+    int index, rc;
 
     Utopia_GetNumberOfBlkURL(ctx, &index);
 
+    rc = Utopia_SetBlkURLByIndex(ctx, index, blkurl);
+    if (rc != SUCCESS)
+        return rc;
+
     g_ParentalControl_ManagedSiteBlockCount++;
     Utopia_SetInt(ctx, UtopiaValue_ParentalControl_ManagedSiteBlockedCount, g_ParentalControl_ManagedSiteBlockCount);
-
-    Utopia_SetBlkURLByIndex(ctx, index, blkurl);
 
     printf("%s-%d RDKB_PCONTROL[URL]:%lu,%s\n",__FUNCTION__,__LINE__,blkurl->ins_num,blkurl->site);
     return 0;
@@ -203,12 +239,35 @@ int Utopia_DelBlkURL(UtopiaContext *ctx, unsigned long ins)
 
     if (index < count-1)
     {
-        for (;index < count-1; index++)
+        int move_count = count-index-1;
+        blkurl_t *rows = calloc(move_count, sizeof(*rows));
+        if (!rows)
         {
-            blkurl_t blkurl;
-            Utopia_GetBlkURLByIndex(ctx, index+1, &blkurl);
-            Utopia_SetBlkURLByIndex(ctx, index, &blkurl);
+            ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Cannot allocate blocked site rows", __FUNCTION__);
+            return ERR_INSUFFICIENT_MEM;
         }
+        /* High_045: Validate the complete shift before staging any writes. */
+        for (int i = 0; i < move_count; ++i)
+        {
+            int rc = Utopia_GetBlkURLByIndex(ctx, index+i+1, &rows[i]);
+            if (rc == SUCCESS)
+                rc = s_validate_blkurl(&rows[i]);
+            if (rc != SUCCESS)
+            {
+                free(rows);
+                return rc;
+            }
+        }
+        for (int i = 0; i < move_count; ++i)
+        {
+            int rc = Utopia_SetBlkURLByIndex(ctx, index+i, &rows[i]);
+            if (rc != SUCCESS)
+            {
+                free(rows);
+                return rc;
+            }
+        }
+        free(rows);
     }
 
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedSiteBlocked_InsNum, count);
@@ -711,10 +770,31 @@ int Utopia_GetMDDevByIndex(UtopiaContext *ctx, unsigned long ulIndex, md_dev_t *
     return 0;
 }
 
+/* High_044: Require a canonical MAC before storage or colon stripping. */
+static int s_valid_md_macaddr(const md_dev_t *md_dev)
+{
+    size_t i;
+    if (!md_dev || strnlen(md_dev->macaddr, sizeof(md_dev->macaddr)) != 17)
+        return 0;
+    for (i = 0; i < 17; ++i)
+    {
+        if (i % 3 == 2 ? md_dev->macaddr[i] != ':' :
+            !isxdigit((unsigned char)md_dev->macaddr[i]))
+            return 0;
+    }
+    return 1;
+}
+
 int Utopia_SetMDDevByIndex(UtopiaContext *ctx, unsigned long ulIndex, const md_dev_t *md_dev)
 {
     char tokenbuf[64];
     int index = ulIndex+1;
+
+    if (!s_valid_md_macaddr(md_dev))
+    {
+        ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid managed device MAC", __FUNCTION__);
+        return ERR_INVALID_MAC;
+    }
 
     snprintf(tokenbuf, sizeof(tokenbuf), "pcmd_%d", index);
     Utopia_SetIndexed(ctx, UtopiaValue_ParentalControl_ManagedDevice, index, tokenbuf);
@@ -741,18 +821,22 @@ int Utopia_SetMDDevInsAndAliasByIndex(UtopiaContext *ctx, unsigned long ulIndex,
 
 int Utopia_AddMDDev(UtopiaContext *ctx, const md_dev_t *md_dev)
 {
-    int index,i,j,size;
+    int index,i,j,size,rc;
     char mac_addr[13];
 
     Utopia_GetNumberOfMDDev(ctx, &index);
 
+    rc = Utopia_SetMDDevByIndex(ctx, index, md_dev);
+    if (rc != SUCCESS)
+        return rc;
+
     g_ParentalControl_ManagedDeviceCount++;
     Utopia_SetInt(ctx, UtopiaValue_ParentalControl_ManagedDeviceCount, g_ParentalControl_ManagedDeviceCount);
 
-    Utopia_SetMDDevByIndex(ctx, index, md_dev);
     j = 0;
     size = strlen(md_dev->macaddr);
-    for (i = 0; i < size; i++) {
+    /* High_044: Reserve the terminator even if stored MAC data is malformed. */
+    for (i = 0; i < size && j < (int)sizeof(mac_addr)-1; i++) {
     	if ((md_dev->macaddr)[i] != ':'){
             char ch1 = (md_dev->macaddr)[i];
             mac_addr[j] = ch1;
@@ -784,12 +868,39 @@ int Utopia_DelMDDev(UtopiaContext *ctx, unsigned long ins)
 
     if (index < count-1)
     {
-        for (;index < count-1; index++)
+        int move_count = count-index-1;
+        md_dev_t *rows = calloc(move_count, sizeof(*rows));
+        if (!rows)
         {
-            md_dev_t md_dev;
-            Utopia_GetMDDevByIndex(ctx, index+1, &md_dev);
-            Utopia_SetMDDevByIndex(ctx, index, &md_dev);
+            ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Cannot allocate managed device rows", __FUNCTION__);
+            return ERR_INSUFFICIENT_MEM;
         }
+        /* High_044: Snapshot and validate every row before shifting the table. */
+        for (int i = 0; i < move_count; ++i)
+        {
+            int rc = Utopia_GetMDDevByIndex(ctx, index+i+1, &rows[i]);
+            if (rc != SUCCESS)
+            {
+                free(rows);
+                return rc;
+            }
+            if (!s_valid_md_macaddr(&rows[i]))
+            {
+                ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid stored managed device MAC", __FUNCTION__);
+                free(rows);
+                return ERR_INVALID_MAC;
+            }
+        }
+        for (int i = 0; i < move_count; ++i)
+        {
+            int rc = Utopia_SetMDDevByIndex(ctx, index+i, &rows[i]);
+            if (rc != SUCCESS)
+            {
+                free(rows);
+                return rc;
+            }
+        }
+        free(rows);
     }
 
     Utopia_UnsetIndexed(ctx, UtopiaValue_ParentalControl_ManagedDevice_InsNum, count);
@@ -812,9 +923,14 @@ int Utopia_DelMDDev(UtopiaContext *ctx, unsigned long ins)
     {
 	md_dev_t md_dev;
 	Utopia_GetMDDevByIndex(ctx, index, &md_dev);
+        if (!s_valid_md_macaddr(&md_dev))
+        {
+            ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: Invalid stored managed device MAC", __FUNCTION__);
+            continue;
+        }
 	j = 0;
         size = strlen(md_dev.macaddr);
-        for (i = 0; i < size; i++) {
+        for (i = 0; i < size && j < (int)sizeof(mac_addr)-1; i++) {
             if (md_dev.macaddr[i] != ':'){
                 char ch1 = md_dev.macaddr[i];
                 mac_addr[j] = ch1;

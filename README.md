@@ -9,6 +9,32 @@ Utopia provides three critical service layers to the RDK-B stack:
 
 The component integrates deeply with the Linux system layer through direct HAL interactions, manages persistent data through filesystem-based storage mechanisms, and coordinates with other RDK-B components via RBus messaging protocol. Utopia's modular architecture supports platform-specific customizations while maintaining consistent service interfaces across different RDK-B device implementations.
 
+Security-sensitive inputs are rejected before storage: port-forwarding addresses
+must be IP literals (with legacy `"x"`/`"0"` allowed for no IPv6 destination),
+managed-device MACs must use six colon-separated hex octets, and blocked-site
+rule tokens cannot contain controls, quotes or backslashes. Keyword phrases may
+contain ordinary spaces; URL and schedule tokens may not. User credentials cannot
+contain CR, LF, colon or backslash characters
+that could introduce additional password records through the echo pipeline.
+NTP servers and time zones accept only their configuration character sets;
+`utctx_cmd get` also shell-escapes stored values for service-script evaluation
+and requires nonempty ASCII alphanumeric/underscore namespace and key components.
+
+RPC command dispatch filters the configured peer SoC address and asserted AUTH_SYS UID 0.
+The peer address comes from `ARM_ARPING_IP` on ATOM, `ATOM_ARPING_IP` on ARM,
+or a separately provisioned `RPC_AUTHORIZED_PEER_IP` otherwise; `PEER_ARPING_IP`
+retains its existing local-bind meaning. Missing or invalid authorized-peer
+configuration prevents startup. Unauthenticated NULLPROC liveness probes remain
+available, and RPC client failures return a nonzero exit status. RPC logs use
+owner-only permissions.
+Deploy the client and server updates together. AUTH_SYS is not cryptographic
+authentication and does not verify client process identity. Integration with the
+platform's authenticated inter-SoC channel is still required before privileged
+RPC dispatch can be considered authenticated. Network isolation is defense in depth,
+not a substitute for that integration.
+The `vsystem` helper accepts only trusted literal formats and restricted string
+arguments as documented in [util.h](source/util/utils/util.h).
+
 
 ```mermaid
 graph LR

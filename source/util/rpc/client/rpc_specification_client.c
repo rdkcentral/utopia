@@ -34,6 +34,18 @@ int connectRPC()
 	clnt = clnt_create(rpcServerIp,RPC_TOOL1,RPC_TOOL1_V1, "tcp");
 		if( clnt != NULL)
 		{
+			/* High_048: Supply the AUTH_SYS credentials required by the server. */
+			AUTH *auth = authunix_create_default();
+			if (auth == NULL)
+			{
+				fprintf(stderr, "RPC credential creation failed\n");
+				clnt_destroy(clnt);
+				clnt = NULL;
+				isConnected = false;
+				return 0;
+			}
+			auth_destroy(clnt->cl_auth);
+			clnt->cl_auth = auth;
 			printf("\n*** RPC CONNECTED ***\n");
 			isConnected = true;
 			return 1;
@@ -69,6 +81,8 @@ void startRPCThread()
 	pthread_t tid;
 	if(!isStarted)
 	{
+		/* High_048: Release the added client credentials before reconnecting. */
+		auth_destroy(clnt->cl_auth);
 		clnt_destroy(clnt);
 		isConnected  = false;
 		clnt = NULL;

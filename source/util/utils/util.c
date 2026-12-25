@@ -53,21 +53,60 @@
 #include "ccsp_psm_helper.h"
 #define CCSP_SUBSYS "eRT."
 
+/* High_049: Validate interpolated arguments before executing a trusted shell format. */
 int vsystem(const char *fmt, ...)
 {
     char cmd[512];
-    va_list ap;
+    va_list ap, check;
+    const char *p;
     int n;
 
+    if (!fmt)
+    {
+        fprintf(stderr, "%s: Missing command format\n", __FUNCTION__);
+        errno = EINVAL;
+        return -1;
+    }
+
     va_start(ap, fmt);
+    va_copy(check, ap);
+    /* Keep shell syntax in trusted formats, never in interpolated arguments. */
+    for (p = fmt; *p; ++p)
+    {
+        if (*p != '%')
+            continue;
+        ++p;
+        if (*p == 's')
+        {
+            const char *arg = va_arg(check, const char *);
+            if (!arg || arg[strspn(arg, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:-")] != '\0')
+                goto invalid_argument;
+        }
+        else if (*p == 'd')
+            (void)va_arg(check, int);
+        else if (*p != '%')
+            goto invalid_argument;
+    }
+    va_end(check);
     n = vsnprintf(cmd, sizeof(cmd), fmt, ap);
     va_end(ap);
 
-    if (n < 0 || n >= sizeof(cmd))
+    if (n < 0 || n >= (int)sizeof(cmd))
+    {
+        fprintf(stderr, "%s: Command formatting failed or exceeded buffer\n", __FUNCTION__);
+        errno = E2BIG;
         return -1;
+    }
 
     fprintf(stderr, "%s: %s\n", __FUNCTION__, cmd);
     return system(cmd);
+
+invalid_argument:
+    va_end(check);
+    va_end(ap);
+    fprintf(stderr, "%s: Unsafe command argument or unsupported format\n", __FUNCTION__);
+    errno = EINVAL;
+    return -1;
 }
 
 int sysctl_iface_set(const char *path, const char *ifname, const char *content)

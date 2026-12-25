@@ -7,6 +7,9 @@
 #define _RPC_SPECIFICATION_H_RPCGEN
 
 #include <rpc/rpc.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define DEVICE_PROPERTIES "/etc/device.properties"
 
@@ -20,13 +23,26 @@
 #endif
 
 
-#define RPC_PRINT(fmt ...)      logfp = fopen ( LOG_FILE , "a+");\
-                                if (logfp)\
-                                {\
-                                        fprintf(logfp,fmt);\
-                                        fclose(logfp);\
-                                }\
-
+/* High_048: Restrict RPC logs even when the process has a permissive umask. */
+#define RPC_PRINT(fmt ...) do { \
+    int rpc_log_fd = open(LOG_FILE, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, \
+                          S_IRUSR | S_IWUSR); \
+    if (rpc_log_fd < 0) { \
+        perror("RPC log open"); \
+    } else if (fchmod(rpc_log_fd, S_IRUSR | S_IWUSR) != 0) { \
+        perror("RPC log permissions"); \
+        close(rpc_log_fd); \
+    } else { \
+        FILE *rpc_log = fdopen(rpc_log_fd, "a"); \
+        if (rpc_log) { \
+            fprintf(rpc_log, fmt); \
+            fclose(rpc_log); \
+        } else { \
+            perror("RPC log stream"); \
+            close(rpc_log_fd); \
+        } \
+    } \
+} while (0)
 
 #ifdef __cplusplus
 extern "C" {

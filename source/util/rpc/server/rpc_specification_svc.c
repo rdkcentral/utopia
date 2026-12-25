@@ -20,6 +20,43 @@
 
 FILE *logfp = NULL;
 
+/* High_048: Load the configured peer SoC address for caller authorization. */
+static struct in_addr rpc_peer_addr;
+
+static int
+rpc_load_peer_address(void)
+{
+	FILE *fp = fopen(DEVICE_PROPERTIES, "r");
+	char line[512];
+#ifdef _COSA_INTEL_USG_ATOM_
+	const char *key = "ARM_ARPING_IP";
+#elif defined(_COSA_INTEL_USG_ARM_)
+	const char *key = "ATOM_ARPING_IP";
+#else
+	const char *key = "RPC_AUTHORIZED_PEER_IP";
+#endif
+
+	if (!fp)
+		return 0;
+	while (fgets(line, sizeof(line), fp))
+	{
+		char *value = strchr(line, '=');
+		if (!value)
+			continue;
+		*value++ = '\0';
+		if (strcmp(line, key) != 0)
+			continue;
+		value[strcspn(value, "\r\n")] = '\0';
+		int valid = inet_pton(AF_INET, value, &rpc_peer_addr) == 1 &&
+			rpc_peer_addr.s_addr != htonl(INADDR_ANY) &&
+			rpc_peer_addr.s_addr != htonl(INADDR_BROADCAST);
+		fclose(fp);
+		return valid;
+	}
+	fclose(fp);
+	return 0;
+}
+
 static void
 rpc_tool1_1(struct svc_req *rqstp, register SVCXPRT *transp)
 {
@@ -31,11 +68,35 @@ rpc_tool1_1(struct svc_req *rqstp, register SVCXPRT *transp)
 	xdrproc_t _xdr_argument, _xdr_result;
 	char *(*local)(char *, struct svc_req *);
 
-	switch (rqstp->rq_proc) {
-	case NULLPROC:
-		(void) svc_sendreply (transp, (xdrproc_t) ((void *)xdr_void), (char *)NULL);
+	/* High_048: Liveness probes do not dispatch privileged commands. */
+	if (rqstp->rq_proc == NULLPROC)
+	{
+		(void)svc_sendreply(transp, (xdrproc_t)((void *)xdr_void), (char *)NULL);
 		return;
+	}
 
+	/* High_048: Peer/claimed-UID filtering still needs an authenticated channel. */
+	struct sockaddr_in peer = {0};
+#ifdef svc_getrpccaller
+	const struct netbuf *caller = svc_getrpccaller(transp);
+	if (caller && caller->buf && caller->len == sizeof(peer))
+		memcpy(&peer, caller->buf, sizeof(peer));
+#else
+	const struct sockaddr_in *caller = svc_getcaller(transp);
+	if (caller)
+		peer = *caller;
+#endif
+	if (peer.sin_family != AF_INET ||
+	    peer.sin_addr.s_addr != rpc_peer_addr.s_addr ||
+	    rqstp->rq_cred.oa_flavor != AUTH_UNIX || !rqstp->rq_clntcred ||
+	    ((const struct authunix_parms *)rqstp->rq_clntcred)->aup_uid != 0)
+	{
+		RPC_PRINT("%s: Rejected unauthorized RPC caller\n", __FUNCTION__);
+		svcerr_weakauth(transp);
+		return;
+	}
+
+	switch (rqstp->rq_proc) {
 	case EXECUTECOMMAND:
 		_xdr_argument = (xdrproc_t) xdr_rpc_CommandBuf;
 		_xdr_result = (xdrproc_t) xdr_rpc_CommandBuf;
@@ -72,6 +133,13 @@ int
 main (int argc, char **argv)
 {
 	register SVCXPRT *transp;
+
+	/* High_048: Fail closed when the authorized peer cannot be configured. */
+	if (!rpc_load_peer_address())
+	{
+		RPC_PRINT("%s: Missing or invalid peer SoC address\n", __FUNCTION__);
+		return EXIT_FAILURE;
+	}
 
 	pmap_unset (RPC_TOOL1, RPC_TOOL1_V1);
 

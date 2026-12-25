@@ -19,6 +19,7 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include "rpc_client.h"
 #include "rpc_specification.h"
 #include "pthread.h"
@@ -32,27 +33,23 @@ static int ExecuteCommand(char *cmnd)
 	struct rpc_CommandBuf *output = NULL;
 	strncpy(commandBuf.buffer,cmnd,sizeof(commandBuf.buffer)-1);
 	commandBuf.buffer[sizeof(commandBuf.buffer)-1] = '\0';
-	char* errStr;
 	/*bool isconnected = getIsconnectedStatus();
 	if(!isconnected) {
 		//startRPCThread();
 		return 0;
 	}*/
 	clnt = getClientInstance();
-	if(clnt != NULL) {
-		output=executecommand_1(&commandBuf,clnt);
-		if(output == NULL){
-			errStr = clnt_sperror(clnt,"RPC");
-			if(isRPCConnectionLoss(errStr))
-			return 0;
-		}
+	/* High_048: Authentication and transport failures must reach the caller. */
+	if (clnt == NULL) {
+		fprintf(stderr, "RPC client is not connected\n");
+		return 0;
 	}
-
-	 if(output != NULL) {
-	 	printf("\n%s\n",output->buffer);
-	 } else {
-	 	printf("ATOM CONSOLE OUTPUT IS NULL\n");
-	 }
+	output=executecommand_1(&commandBuf,clnt);
+	if (output == NULL) {
+		clnt_perror(clnt, "RPC command failed");
+		return 0;
+	}
+	printf("\n%s\n",output->buffer);
 
 	return 1;
 
@@ -65,18 +62,17 @@ static int ExeSysCmd(char *cmnd)
 	/* CID 135428: Unbounded source buffer*/
 	strncpy(commandBuf.buffer,cmnd,sizeof(commandBuf.buffer)-1);
 	commandBuf.buffer[sizeof(commandBuf.buffer)-1] = '\0';
-        char* errStr;
 	int *output = NULL;
 
 	clnt = getClientInstance();
-        if(clnt != NULL) {
-
-                output = exec_1(&commandBuf,clnt);
-                if(output == NULL){
-                        errStr = clnt_sperror(clnt,"RPC");
-                        if(isRPCConnectionLoss(errStr))
-                        return 0;
-                }
+        if (clnt == NULL) {
+                fprintf(stderr, "RPC client is not connected\n");
+                return 0;
+        }
+        output = exec_1(&commandBuf,clnt);
+        if (output == NULL) {
+                clnt_perror(clnt, "RPC command failed");
+                return 0;
         }
 	return 1;
 }
@@ -91,7 +87,7 @@ int main (int argc, char *argv[])
     if (NULL == l_fFp)
     {
         printf("Failed to open device.properties file:%s\n", DEVICE_PROPS_FILE);
-        exit(0);
+        exit(EXIT_FAILURE);
     }
     char l_cArmArpingIP[64] = {""};
     char l_cAtomArpingIP[64] = {""};
@@ -121,18 +117,18 @@ int main (int argc, char *argv[])
     if (0 == l_cArmArpingIP[0] || 0 == l_cAtomArpingIP[0])
     {
         printf("ARM / ATOM Interface IP is not present:%s %s\n", l_cArmArpingIP, l_cAtomArpingIP);
-        exit(0);
+        exit(EXIT_FAILURE);
     }
 
     if (argc < 3) {
         printf("usage example: %s %s ls\n",argv[0],l_cArmArpingIP);
-        exit(0);
+        exit(EXIT_FAILURE);
     }
     host = argv[1];
     if(strcmp(host,l_cArmArpingIP)!=0 && strcmp(host,l_cAtomArpingIP)!=0)
     {
         printf("Provided ip is wrong. ARM ip should be:%s and ATOM ip should be:%s\n", l_cArmArpingIP, l_cAtomArpingIP);
-        exit(0);
+        exit(EXIT_FAILURE);
     }
 
     iRet = initRPC(host);
@@ -140,7 +136,7 @@ int main (int argc, char *argv[])
     if (iRet != 1)
     {
         printf("RPC FAILED while opening socket !!!\n");
-        exit(0);
+        exit(EXIT_FAILURE);
     }
 
     if ((strcmp(argv[2], "sh") == 0) && (argv[3] != NULL))
@@ -156,5 +152,5 @@ int main (int argc, char *argv[])
         printf("RPC FAILED while executing the command:%s !!!\n", argv[2]);
     }
 
-    exit(0);
+    return iRet == 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
