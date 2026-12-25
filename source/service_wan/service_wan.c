@@ -51,6 +51,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <sys/wait.h>
 #include <stdarg.h>
 #include <signal.h>
 #include <sys/ioctl.h>
@@ -61,6 +64,7 @@
 #include "sysevent/sysevent.h"
 #include "syscfg/syscfg.h"
 #include "util.h"
+#include "util_ip.h"
 #include "errno.h"
 #include <sys/sysinfo.h>
 #include <time.h>
@@ -213,6 +217,56 @@ STATIC int wan_dhcp_renew(struct serv_wan *sw);
 STATIC int wan_static_start(struct serv_wan *sw);
 STATIC int wan_static_stop(struct serv_wan *sw);
 #endif
+
+/*
+ * wan_ipv6addr holds a CIDR string (addr/len). Split it into address and
+ * prefix length; a bare address falls back to wan_ipv6_prefix. The original
+ * value is also returned in rule_from, as it is the selector for ip rule.
+ * Oversized components are rejected instead of truncated. The address group
+ * (addr, prefix, rule_from) and the gateway are parsed independently: a bad
+ * group is left empty and -1 is returned, while the other group stays usable
+ * so teardown can still do the cleanup that does not depend on it.
+ */
+STATIC int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
+                                size_t prefix_len, char *rule_from,
+                                size_t rule_from_len, char *gw, size_t gw_len)
+{
+    char cfg[128] = {0};
+    char fallback[128] = {0};
+    char gw_cfg[128] = {0};
+    const char *pfx;
+    char *slash;
+    size_t addr_sz;
+    int ret = 0;
+
+    addr[0] = prefix[0] = rule_from[0] = gw[0] = '\0';
+
+    syscfg_get(NULL, "wan_ipv6addr", cfg, sizeof(cfg));
+    syscfg_get(NULL, "wan_ipv6_prefix", fallback, sizeof(fallback));
+    syscfg_get(NULL, "wan_ipv6_default_gateway", gw_cfg, sizeof(gw_cfg));
+
+    slash = strchr(cfg, '/');
+    pfx = slash ? slash + 1 : fallback;
+    addr_sz = slash ? (size_t)(slash - cfg) : strlen(cfg);
+
+    if (addr_sz >= addr_len || strlen(pfx) >= prefix_len ||
+        strlen(cfg) >= rule_from_len) {
+        ret = -1;
+    } else {
+        memcpy(addr, cfg, addr_sz);
+        addr[addr_sz] = '\0';
+        snprintf(prefix, prefix_len, "%s", pfx);
+        snprintf(rule_from, rule_from_len, "%s", cfg);
+    }
+
+    if (strlen(gw_cfg) >= gw_len) {
+        ret = -1;
+    } else {
+        snprintf(gw, gw_len, "%s", gw_cfg);
+    }
+
+    return ret;
+}
 
 STATIC int wan_static_start_v6(struct serv_wan *sw);
 STATIC int wan_static_stop_v6(struct serv_wan *sw);
@@ -713,6 +767,8 @@ STATIC int wait_till_dhcpv6_client_reply(struct serv_wan *sw)
 }
 #endif
 
+static int run_command_argv(char *const argv[]);
+
 STATIC int wan_start(struct serv_wan *sw)
 {
 #if defined (_BWG_PRODUCT_REQ_)
@@ -927,9 +983,20 @@ STATIC int wan_start(struct serv_wan *sw)
                 /*Adding default gateway */
                 memset(gw_ip, 0 ,sizeof(gw_ip));
                 sysevent_get(sw->sefd, sw->setok, "default_router", gw_ip, sizeof(gw_ip));
-                if (vsystem("route add default gw %s dev %s",gw_ip,sw->ifname)!=0){
-                fprintf(stdout, "%s: adding default route without gateway IP=%s \n", __FUNCTION__,gw_ip);
-                vsystem("route add default dev %s",sw->ifname);
+                gw_ip[sizeof(gw_ip) - 1] = '\0';
+                if (!IsValidIPv4Addr(gw_ip) ||
+                    run_command_argv((char *[]){"route", "add", "default", "gw",
+                                                 gw_ip, "dev", sw->ifname, NULL}) != 0) {
+                    fprintf(stdout, "%s: adding default route without gateway\n",
+                            __FUNCTION__);
+                    if (run_command_argv((char *[]){"route", "add", "default",
+                                                    "dev", sw->ifname, NULL}) != 0) {
+                        fprintf(stderr, "%s: adding default route without gateway failed\n",
+                                __FUNCTION__);
+                        sysevent_set(sw->sefd, sw->setok,
+                                     "wan_service-status", "error", 0);
+                        return -1;
+                    }
                 }
 #endif
                 if (route_config(sw->ifname) != 0) {
@@ -1004,6 +1071,7 @@ STATIC int wan_start(struct serv_wan *sw)
              case WAN_PROT_STATIC:
                    if (wan_static_start_v6(sw) != 0) {
                            fprintf(stderr, "%s: wan_static_start error\n", __FUNCTION__);
+                           sysevent_set(sw->sefd, sw->setok, "wan_service-status", "error", 0);
                            return -1;
                    }
                    break;
@@ -1309,6 +1377,7 @@ STATIC int wan_stop(struct serv_wan *sw)
            {
                if (wan_static_stop_v6(sw) != 0) {
                        fprintf(stderr, "%s: wan_static_stop_v6 error\n", __FUNCTION__);
+                       sysevent_set(sw->sefd, sw->setok, "wan_service-status", "error", 0);
                        return -1;
                }
            }
@@ -2093,24 +2162,108 @@ STATIC int wan_static_stop(struct serv_wan *sw)
 }
 #endif
 
+static int run_command_argv(char *const argv[])
+{
+    pid_t pid = fork();
+    pid_t waited;
+    int status;
+
+    if (pid < 0) {
+        return -1;
+    }
+
+    if (pid == 0) {
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    if (waited < 0 || !WIFEXITED(status)) {
+        return -1;
+    }
+
+    return WEXITSTATUS(status);
+}
+
+static int is_valid_ipv6_prefix(const char *prefix)
+{
+    const unsigned char *p = (const unsigned char *)prefix;
+    char *end;
+    long value;
+
+    if (prefix == NULL || *prefix == '\0' || strlen(prefix) > 3) {
+        return 0;
+    }
+
+    while (*p) {
+        if (*p < '0' || *p > '9') {
+            return 0;
+        }
+        p++;
+    }
+
+    value = strtol(prefix, &end, 10);
+    return *end == '\0' && value >= 0 && value <= 128;
+}
+
+static int run_ip_address_command(char *operation, char *address,
+                                  char *prefix, char *ifname)
+{
+    char address_with_prefix[INET6_ADDRSTRLEN + 4];
+    int length = snprintf(address_with_prefix, sizeof(address_with_prefix),
+                          "%s/%s", address, prefix);
+
+    if (length < 0 || (size_t)length >= sizeof(address_with_prefix)) {
+        return -1;
+    }
+
+    return run_command_argv((char *[]){"ip", "-6", "addr", operation,
+                                       address_with_prefix, "dev", ifname,
+                                       NULL});
+}
+
 STATIC int wan_static_start_v6(struct serv_wan *sw)
 {
-    unsigned char wan_ipaddr_v6[16] = {0};
-    unsigned char wan_prefix_v6[16] = {0};
-    unsigned char wan_default_gw_v6[16] = {0};
+    char wan_ipaddr_v6[INET6_ADDRSTRLEN] = {0};
+    char wan_prefix_v6[16] = {0};
+    char wan_rule_from_v6[INET6_ADDRSTRLEN + 5] = {0};
+    char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
 
     /* get static ipv6 config */
-    syscfg_get(NULL, "wan_ipv6addr", wan_ipaddr_v6, sizeof(wan_ipaddr_v6));
-    syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
-    syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
+    if (get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
+                             wan_prefix_v6, sizeof(wan_prefix_v6),
+                             wan_rule_from_v6, sizeof(wan_rule_from_v6),
+                             wan_default_gw_v6, sizeof(wan_default_gw_v6)) != 0) {
+        return -1;
+    }
 
-    /*
-     * NOTE : Not checking for return, as it always returns -1
-     */
-    vsystem("ip -6 addr add %s/%s dev %s", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
+    /* Static IPv4 can coexist with automatically configured IPv6. */
+    if (sw->rtmod == WAN_RTMOD_DS &&
+        wan_ipaddr_v6[0] == '\0' && wan_prefix_v6[0] == '\0' &&
+        wan_default_gw_v6[0] == '\0') {
+        return 0;
+    }
 
-    vsystem("ip -6 route add table erouter default dev %s via %s && "
-                "ip -6 rule add from %s lookup erouter", sw->ifname, wan_default_gw_v6, wan_ipaddr_v6);
+    if (!IsValidIPv6Addr(wan_ipaddr_v6) ||
+        !IsValidIPv6Addr(wan_default_gw_v6) ||
+        !is_valid_ipv6_prefix(wan_prefix_v6)) {
+        return -1;
+    }
+
+    /* Command results are intentionally not checked, as before the fix */
+    run_ip_address_command("add", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
+
+    /* rule is only changed if the route command succeeded (was "&&") */
+    if (run_command_argv((char *[]){"ip", "-6", "route", "add", "table",
+                                    "erouter", "default", "dev", sw->ifname,
+                                    "via", wan_default_gw_v6, NULL}) == 0) {
+        run_command_argv((char *[]){"ip", "-6", "rule", "add", "from",
+                                    wan_rule_from_v6, "lookup", "erouter",
+                                    NULL});
+    }
 
     if (sw->rtmod == WAN_RTMOD_IPV6)
        sysevent_set(sw->sefd, sw->setok, "wan-status", "started", 0);
@@ -2120,22 +2273,43 @@ STATIC int wan_static_start_v6(struct serv_wan *sw)
 
 STATIC int wan_static_stop_v6(struct serv_wan *sw)
 {
-    unsigned char wan_ipaddr_v6[16] = {0};
-    unsigned char wan_prefix_v6[16] = {0};
-    unsigned char wan_default_gw_v6[16] = {0};
+    char wan_ipaddr_v6[INET6_ADDRSTRLEN] = {0};
+    char wan_prefix_v6[16] = {0};
+    char wan_rule_from_v6[INET6_ADDRSTRLEN + 5] = {0};
+    char wan_default_gw_v6[INET6_ADDRSTRLEN] = {0};
+    int addr_ok, prefix_ok, gw_ok;
 
     /* get static ipv6 config */
-    syscfg_get(NULL, "wan_ipv6addr", wan_ipaddr_v6, sizeof(wan_ipaddr_v6));
-    syscfg_get(NULL, "wan_ipv6_prefix", wan_prefix_v6, sizeof(wan_prefix_v6));
-    syscfg_get(NULL, "wan_ipv6_default_gateway", wan_default_gw_v6, sizeof(wan_default_gw_v6));
+    /* A field that failed to parse is left empty and only skips its own steps */
+    get_static_v6_config(wan_ipaddr_v6, sizeof(wan_ipaddr_v6),
+                         wan_prefix_v6, sizeof(wan_prefix_v6),
+                         wan_rule_from_v6, sizeof(wan_rule_from_v6),
+                         wan_default_gw_v6, sizeof(wan_default_gw_v6));
+
+    addr_ok = IsValidIPv6Addr(wan_ipaddr_v6);
+    prefix_ok = is_valid_ipv6_prefix(wan_prefix_v6);
+    gw_ok = IsValidIPv6Addr(wan_default_gw_v6);
 
     /*
-     * NOTE : Not checking for return, as it always returns -1
+     * Teardown is best effort: each cleanup step runs only if the values it
+     * needs are valid, and an invalid/cleared value never aborts the rest.
+     * Command results are intentionally not checked, as before the fix.
      */
-    vsystem("ip -6 addr del %s/%s dev %s", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
+    if (addr_ok && prefix_ok) {
+        run_ip_address_command("del", wan_ipaddr_v6, wan_prefix_v6, sw->ifname);
+    }
 
-    vsystem("ip -6 route del table erouter default dev %s via %s && "
-                "ip -6 rule del from %s lookup erouter", sw->ifname, wan_default_gw_v6, wan_ipaddr_v6);
+    if (gw_ok) {
+        run_command_argv((char *[]){"ip", "-6", "route", "del", "table",
+                                    "erouter", "default", "dev", sw->ifname,
+                                    "via", wan_default_gw_v6, NULL});
+    }
+
+    if (addr_ok) {
+        run_command_argv((char *[]){"ip", "-6", "rule", "del", "from",
+                                    wan_rule_from_v6, "lookup", "erouter",
+                                    NULL});
+    }
 
     if (sw->rtmod == WAN_RTMOD_IPV6)
        sysevent_set(sw->sefd, sw->setok, "wan-status", "stopped", 0);

@@ -19,7 +19,7 @@
 
 lib_LTLIBRARIES = libutopiautil.la
 
-libutopiautil_la_SOURCES = util.c
+libutopiautil_la_SOURCES = util.c util_ip.c
 
 libutopiautil_la_CPPFLAGS = -I$(top_srcdir)/source/include \
                             -I$(top_srcdir)/source/util/utils \

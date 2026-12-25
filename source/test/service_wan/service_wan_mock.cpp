@@ -18,6 +18,9 @@
 **************************************************************************/
 
 #include "service_wan_mock.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 class service_wan_test : public ::testing::Test
 {
@@ -84,10 +87,17 @@ protected:
 
 TEST_F(service_wan_test, Test_usage)
 {
-    FILE* temp_stderr = freopen("test_stderr.txt", "w", stderr);
-    EXPECT_NE(temp_stderr, nullptr) << "Failed to redirect stderr";
-    logfptr = fopen("test_logfptr.txt", "w");
+    int stderr_fd = open("test_stderr.txt", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_NE(stderr_fd, -1) << "Failed to open stderr redirection file";
+    ASSERT_NE(dup2(stderr_fd, STDERR_FILENO), -1) << "Failed to redirect stderr";
+    close(stderr_fd);
+    FILE* temp_stderr = stderr;
+
+    int log_fd = open("test_logfptr.txt", O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    ASSERT_NE(log_fd, -1) << "Failed to open log file descriptor";
+    logfptr = fdopen(log_fd, "w");
     EXPECT_NE(logfptr, nullptr) << "Failed to open log file";
+
     EXPECT_CALL(*g_fileIOMock, fclose(temp_stderr)).WillOnce(Return(0));
     EXPECT_CALL(*g_fileIOMock, fclose(logfptr)).WillOnce(Return(0));
     usage();
@@ -515,7 +525,11 @@ TEST_F(service_wan_test, Test_route_deconfig)
 TEST_F(service_wan_test, Test_checkFileExists)
 {
     const char* fname = "/tmp/test.txt";
-    FILE *fp = fopen(fname, "w+") ;
+    int fd = open(fname, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE *fp = (fd >= 0) ? fdopen(fd, "w+") : NULL;
+    if (fd >= 0 && fp == NULL) {
+        close(fd);
+    }
     if(fp != NULL) {
         EXPECT_CALL(*g_fileIOMock, fclose(NotNull()))
         .Times(1)
@@ -920,7 +934,16 @@ TEST_F(service_wan_test, DhcpStopFailsButDhcpStartIsCalled)
     const char* ifname = "eth0";
     const char* DHCPC_PID_FILE = "/tmp/udhcpc.erouter0.pid";
     const char* LOG_FILE = "/tmp/udhcp.log";
-    FILE *fp = fopen(DHCPC_PID_FILE, "wb") ;
+    int fd = open(DHCPC_PID_FILE, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE *fp = nullptr;
+    if (fd >= 0)
+    {
+        fp = fdopen(fd, "wb");
+        if (fp == nullptr)
+        {
+            close(fd);
+        }
+    }
     char pid_str[10];
     int pid = -1;
     memset(pid_str, 0, sizeof(pid_str));
@@ -981,7 +1004,8 @@ TEST_F(service_wan_test, Test_wan_dhcp_renew)
     memset(&sw, 0, sizeof(sw));
     sw.sefd = 1;
     sw.setok = 2;
-    FILE * fp = fopen("/tmp/udhcpc.erouter0.pid", "wb");
+    int pid_fd = open("/tmp/udhcpc.erouter0.pid", O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
+    FILE * fp = (pid_fd >= 0) ? fdopen(pid_fd, "wb") : nullptr;
     char pid_str[10];
     int pid = -1;
     memset(pid_str, 0, sizeof(pid_str));
@@ -996,4 +1020,260 @@ TEST_F(service_wan_test, Test_wan_dhcp_renew)
         .WillOnce(Return(0));
     int result = wan_dhcp_renew(&sw);
     EXPECT_EQ(result, 0);
+}
+/* ---- static IPv6 configuration: parser, start and teardown ---- */
+
+#include <map>
+#include <string>
+#include <vector>
+#include <sstream>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+
+using ::testing::AnyNumber;
+using ::testing::Invoke;
+
+class service_wan_v6_test : public service_wan_test
+{
+protected:
+    std::string dir;
+    std::string logfile;
+    std::string oldPath;
+    std::map<std::string, std::string> cfg;
+
+    void SetUp() override
+    {
+        char tmpl[] = "/tmp/wanv6XXXXXX";
+        ASSERT_NE(mkdtemp(tmpl), nullptr);
+        dir = tmpl;
+        logfile = dir + "/ip.log";
+        /* Fake ip(8) that records its arguments, so the real fork/exec path runs safely */
+        /* Written via the shell because write() is mocked in this binary */
+        std::string mk = "printf '#!/bin/sh\\necho \"$@\" >> " + logfile + "\\n' > " + dir +
+                         "/ip && chmod 755 " + dir + "/ip";
+        ASSERT_EQ(system(mk.c_str()), 0);
+        const char *p = getenv("PATH");
+        oldPath = p ? p : "";
+        setenv("PATH", (dir + ":" + oldPath).c_str(), 1);
+
+        EXPECT_CALL(*g_syscfgMock, syscfg_get(_, _, _, _))
+            .WillRepeatedly(Invoke([this](const char *, const char *name, char *out, int sz) {
+                auto it = cfg.find(name);
+                snprintf(out, sz, "%s", it == cfg.end() ? "" : it->second.c_str());
+                return 0;
+            }));
+        EXPECT_CALL(*g_syseventMock, sysevent_set(_, _, _, _, _)).Times(AnyNumber());
+    }
+
+    void TearDown() override
+    {
+        setenv("PATH", oldPath.c_str(), 1);
+        syscall(SYS_unlinkat, AT_FDCWD, logfile.c_str(), 0);
+        syscall(SYS_unlinkat, AT_FDCWD, (dir + "/ip").c_str(), 0);
+        syscall(SYS_unlinkat, AT_FDCWD, dir.c_str(), AT_REMOVEDIR);
+    }
+
+    std::vector<std::string> commands()
+    {
+        /* Raw syscalls: libc read()/open() may be intercepted by the mock libraries */
+        std::string data;
+        long fd = syscall(SYS_openat, AT_FDCWD, logfile.c_str(), O_RDONLY);
+        if (fd >= 0) {
+            char buf[256];
+            long n;
+            while ((n = syscall(SYS_read, fd, buf, sizeof(buf))) > 0) data.append(buf, n);
+            syscall(SYS_close, fd);
+        }
+        std::vector<std::string> v;
+        std::istringstream in(data);
+        std::string l;
+        while (std::getline(in, l)) v.push_back(l);
+        return v;
+    }
+
+    void fill(const char *addr, const char *prefix, const char *gw)
+    {
+        cfg["wan_ipv6addr"] = addr;
+        cfg["wan_ipv6_prefix"] = prefix;
+        cfg["wan_ipv6_default_gateway"] = gw;
+    }
+
+    struct serv_wan makeSw(enum wan_rt_mod mod)
+    {
+        struct serv_wan sw;
+        memset(&sw, 0, sizeof(sw));
+        snprintf(sw.ifname, sizeof(sw.ifname), "eth0");
+        sw.rtmod = mod;
+        return sw;
+    }
+};
+
+struct V6Out {
+    char addr[46], prefix[16], rule[51], gw[46];
+    int ret;
+};
+
+static V6Out parseV6()
+{
+    V6Out o;
+    o.ret = get_static_v6_config(o.addr, sizeof(o.addr), o.prefix, sizeof(o.prefix),
+                                 o.rule, sizeof(o.rule), o.gw, sizeof(o.gw));
+    return o;
+}
+
+TEST_F(service_wan_v6_test, ParserCidr)
+{
+    fill("2001:db8::2/64", "48", "2001:db8::1");
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, 0);
+    EXPECT_STREQ(o.addr, "2001:db8::2");
+    EXPECT_STREQ(o.prefix, "64");
+    EXPECT_STREQ(o.rule, "2001:db8::2/64");
+    EXPECT_STREQ(o.gw, "2001:db8::1");
+}
+
+TEST_F(service_wan_v6_test, ParserBareAddressUsesFallbackPrefix)
+{
+    fill("2001:db8::2", "56", "2001:db8::1");
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, 0);
+    EXPECT_STREQ(o.addr, "2001:db8::2");
+    EXPECT_STREQ(o.prefix, "56");
+    EXPECT_STREQ(o.rule, "2001:db8::2");
+}
+
+TEST_F(service_wan_v6_test, ParserEmpty)
+{
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, 0);
+    EXPECT_STREQ(o.addr, "");
+    EXPECT_STREQ(o.prefix, "");
+    EXPECT_STREQ(o.rule, "");
+    EXPECT_STREQ(o.gw, "");
+}
+
+TEST_F(service_wan_v6_test, ParserOversizedAddressClearsAddressGroupOnly)
+{
+    fill((std::string(50, '1') + "/64").c_str(), "", "2001:db8::1");
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, -1);
+    EXPECT_STREQ(o.addr, "");
+    EXPECT_STREQ(o.prefix, "");
+    EXPECT_STREQ(o.rule, "");
+    EXPECT_STREQ(o.gw, "2001:db8::1");
+}
+
+TEST_F(service_wan_v6_test, ParserOversizedPrefixRejected)
+{
+    fill(("2001:db8::2/" + std::string(20, '9')).c_str(), "", "2001:db8::1");
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, -1);
+    EXPECT_STREQ(o.addr, "");
+    EXPECT_STREQ(o.gw, "2001:db8::1");
+}
+
+TEST_F(service_wan_v6_test, ParserOversizedGatewayKeepsAddressGroup)
+{
+    fill("2001:db8::2/64", "", std::string(50, '1').c_str());
+    V6Out o = parseV6();
+    EXPECT_EQ(o.ret, -1);
+    EXPECT_STREQ(o.gw, "");
+    EXPECT_STREQ(o.addr, "2001:db8::2");
+    EXPECT_STREQ(o.prefix, "64");
+}
+
+TEST_F(service_wan_v6_test, StartCidrRunsCommands)
+{
+    fill("2001:db8::2/64", "", "2001:db8::1");
+    struct serv_wan sw = makeSw(WAN_RTMOD_IPV6);
+    EXPECT_CALL(*g_syseventMock, sysevent_set(_, _, StrEq("wan-status"), StrEq("started"), 0))
+        .WillOnce(Return(0));
+    EXPECT_EQ(wan_static_start_v6(&sw), 0);
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "-6 addr add 2001:db8::2/64 dev eth0",
+        "-6 route add table erouter default dev eth0 via 2001:db8::1",
+        "-6 rule add from 2001:db8::2/64 lookup erouter"}));
+}
+
+TEST_F(service_wan_v6_test, StartBareAddressUsesFallbackPrefix)
+{
+    fill("2001:db8::2", "56", "2001:db8::1");
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    EXPECT_EQ(wan_static_start_v6(&sw), 0);
+    auto c = commands();
+    ASSERT_EQ(c.size(), 3u);
+    EXPECT_EQ(c[0], "-6 addr add 2001:db8::2/56 dev eth0");
+    EXPECT_EQ(c[2], "-6 rule add from 2001:db8::2 lookup erouter");
+}
+
+TEST_F(service_wan_v6_test, StartDualStackEmptyIsNoop)
+{
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    EXPECT_EQ(wan_static_start_v6(&sw), 0);
+    EXPECT_TRUE(commands().empty());
+}
+
+TEST_F(service_wan_v6_test, StartIpv6OnlyEmptyFails)
+{
+    struct serv_wan sw = makeSw(WAN_RTMOD_IPV6);
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    EXPECT_TRUE(commands().empty());
+}
+
+TEST_F(service_wan_v6_test, StartRejectsOversizedAndInvalidFields)
+{
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    fill((std::string(50, '1') + "/64").c_str(), "", "2001:db8::1");
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    fill("2001:db8::2/64", "", std::string(50, '1').c_str());
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    fill("not-an-address/64", "", "2001:db8::1");
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    fill("2001:db8::2/129", "", "2001:db8::1");
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    fill("2001:db8::2", "", "2001:db8::1");
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    fill("2001:db8::2/64", "", "bad;gw");
+    EXPECT_EQ(wan_static_start_v6(&sw), -1);
+    EXPECT_TRUE(commands().empty());
+}
+
+TEST_F(service_wan_v6_test, StopCleansUpEverything)
+{
+    fill("2001:db8::2/64", "", "2001:db8::1");
+    struct serv_wan sw = makeSw(WAN_RTMOD_IPV6);
+    EXPECT_CALL(*g_syseventMock, sysevent_set(_, _, StrEq("wan-status"), StrEq("stopped"), 0))
+        .WillOnce(Return(0));
+    EXPECT_EQ(wan_static_stop_v6(&sw), 0);
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "-6 addr del 2001:db8::2/64 dev eth0",
+        "-6 route del table erouter default dev eth0 via 2001:db8::1",
+        "-6 rule del from 2001:db8::2/64 lookup erouter"}));
+}
+
+TEST_F(service_wan_v6_test, StopOnlyAddressUsable)
+{
+    fill("2001:db8::2/64", "", std::string(50, '1').c_str());
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    EXPECT_EQ(wan_static_stop_v6(&sw), 0);
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "-6 addr del 2001:db8::2/64 dev eth0",
+        "-6 rule del from 2001:db8::2/64 lookup erouter"}));
+}
+
+TEST_F(service_wan_v6_test, StopOnlyGatewayUsable)
+{
+    fill((std::string(50, '1') + "/64").c_str(), "", "2001:db8::1");
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    EXPECT_EQ(wan_static_stop_v6(&sw), 0);
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "-6 route del table erouter default dev eth0 via 2001:db8::1"}));
+}
+
+TEST_F(service_wan_v6_test, StopEmptyConfigRunsNothing)
+{
+    struct serv_wan sw = makeSw(WAN_RTMOD_DS);
+    EXPECT_EQ(wan_static_stop_v6(&sw), 0);
+    EXPECT_TRUE(commands().empty());
 }

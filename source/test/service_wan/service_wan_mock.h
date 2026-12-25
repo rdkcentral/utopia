@@ -157,6 +157,10 @@ int wan_static_stop_v6(struct serv_wan *sw);
 */
 int wan_static_start_v6(struct serv_wan *sw);
 
+int get_static_v6_config(char *addr, size_t addr_len, char *prefix,
+                         size_t prefix_len, char *rule_from,
+                         size_t rule_from_len, char *gw, size_t gw_len);
+
 /**
 * @brief Deconfigure static resolv.conf.
 *

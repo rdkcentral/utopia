@@ -975,31 +975,6 @@ bool isServiceNeeded()
 #endif
 
 
-int IsValidIPv6Addr(char* ip_addr_string)
-{
-    struct in6_addr addr;
-	
-    if(ip_addr_string == NULL)
-        return 0;
-	
-    if(!inet_pton(AF_INET6, ip_addr_string, &addr))
-    {
-        return 0;
-    }
-
-    /* Here non valid IPv6 address are
-     * 1) 0:0:0:0:0:0:0:0 
-     * 2) ::
-     */
-    if( (0 == strcmp("0:0:0:0:0:0:0:0", ip_addr_string)) ||
-        (0 == strcmp("::", ip_addr_string)))
-    {
-        return 0;
-    }
-	return 1;
-}
-
-
 #ifdef FEATURE_464XLAT
 void do_xlat_rule(FILE *nat_fp)
 {
@@ -1020,31 +995,6 @@ static void add_dslite_mss_clamping(FILE *fp);
 #endif
 
 #if defined(FEATURE_MAPT) || defined(FEATURE_SUPPORT_MAPT_NAT46)
-static int IsValidIPv4Addr(char* ip_addr_string)
-{
-    int ret = 1;
-    struct in_addr ip_value;
-
-    if(!inet_pton(AF_INET, ip_addr_string, &(ip_value.s_addr)))
-    {
-        return 0;
-    }
-
-    /* Here non valid IPv4 address are
-     * 1) 0.0.0.0
-     * 2) 255.255.255.255
-     * 3) multicast addresses
-     */
-    if( (0 == strcmp("0.0.0.0", ip_addr_string)) ||
-        (0 == strcmp("255.255.255.255", ip_addr_string)) ||
-        (IN_MULTICAST(ntohl(inet_addr(ip_addr_string) ))))
-    {
-        ret = 0;
-    }
-
-    return ret;
-}
-
 /*
  ==========================================================================
                      HUB4 MAPT Feature
