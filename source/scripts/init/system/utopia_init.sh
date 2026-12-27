@@ -619,6 +619,7 @@ echo_t "[utopia][init] Processing registration"
 execute_dir $INIT_DIR&
 #init_inter_subsystem&
 
+if [ -d /sys/class/net/l2sd0 ]; then
 #--------Set up private IPC vlan----------------
 vconfig add l2sd0 500
 if [ "$BOX_TYPE" = "XB3" ];then
@@ -698,6 +699,7 @@ ifconfig br106 192.168.106.1 netmask 255.255.255.0 up
 brctl addif br106 l2sd0.106
 ip rule add from all iif l2sd0.106 lookup erouter
 ip rule add from all iif br106 lookup erouter
+fi
 
 # Check and set factory-reset as reboot reason 
 if [ "$FACTORY_RESET_REASON" = "true" ]; then

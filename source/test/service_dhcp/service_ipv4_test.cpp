@@ -93,7 +93,7 @@ TEST_F(ServiceDhcpIpv4Test, remove_config2)
     snprintf(expectedRuleDelete1, sizeof(expectedRuleDelete1), "from 192.168.0.1 lookup %d", l3_inst + 10);
 
     char expectedRuleDelete2[300];
-    snprintf(expectedRuleDelete2, sizeof(expectedRuleDelete2), "iif %s lookup erouter", l_cIfName);
+    snprintf(expectedRuleDelete2, sizeof(expectedRuleDelete2), "iif %s lookup main", l_cIfName);
 
     char expectedRuleDelete3[300];
     snprintf(expectedRuleDelete3, sizeof(expectedRuleDelete3), "iif %s lookup %d", l_cIfName, l3_inst + 10);
