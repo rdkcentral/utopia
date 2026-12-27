@@ -128,7 +128,7 @@ void remove_config(int l3_inst)
 	rule_delete(l_cSysevent_Cmd);	
 
 	snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), 
-			 "iif %s lookup erouter", l_cIfName);
+			 "iif %s lookup main", l_cIfName);
 	rule_delete(l_cSysevent_Cmd);	
 	
 	snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd), 
@@ -1377,7 +1377,7 @@ BOOL apply_config(int l3_inst, char *staticIpv4Addr, char *staticIpv4Subnet)
     rule_add(l_cSysevent_Cmd);
 
 	snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd),
-             "iif %s lookup erouter", l_cIfName);
+             "iif %s lookup main", l_cIfName);
 	rule_add(l_cSysevent_Cmd);
 
 	snprintf(l_cSysevent_Cmd, sizeof(l_cSysevent_Cmd),

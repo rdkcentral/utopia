@@ -56,6 +56,15 @@ source /etc/utopia/service.d/ut_plat.sh
 source /etc/utopia/service.d/log_capture_path.sh
 source /etc/device.properties
 
+# all_lans is not defined on every platform; skip its routes when the table is missing
+all_lans_route() {
+    if grep -qw all_lans /etc/iproute2/rt_tables 2>/dev/null; then
+        action=$1
+        shift
+        ip route $action table all_lans "$@"
+    fi
+}
+
 STATIC_IPV4SUBNET=""
 STATIC_IPV4ADDR=""
 EMPTY_IPADDR="0.0.0.0"
@@ -237,11 +246,11 @@ apply_config () {
     fi
     
     ip rule add from $CUR_IPV4_ADDR lookup $RT_TABLE
-    ip rule add iif $IFNAME lookup erouter
+    ip rule add iif $IFNAME lookup main
     ip rule add iif $IFNAME lookup $RT_TABLE
     #ip rule add iif $WAN_IFNAME lookup $RT_TABLE
     ip route add table $RT_TABLE $SUBNET/$MASKBITS dev $IFNAME
-    ip route add table all_lans $SUBNET/$MASKBITS dev $IFNAME
+    all_lans_route add $SUBNET/$MASKBITS dev $IFNAME
 
     # bind 161/162 port to brlan0 interface
     if [ xbrlan0 = x${IFNAME} ]; then
@@ -321,11 +330,11 @@ remove_config () {
     # TODO: Fix this static workaround. Should have configurable routing policy.
     SUBNET=`subnet $CUR_IPV4_ADDR $CUR_IPV4_SUBNET`
     ip rule del from $CUR_IPV4_ADDR lookup $RT_TABLE
-    ip rule del iif $IFNAME lookup erouter
+    ip rule del iif $IFNAME lookup main
     ip rule del iif $IFNAME lookup $RT_TABLE
     #ip rule del iif $WAN_IFNAME lookup $RT_TABLE
     ip route del table $RT_TABLE $SUBNET/$MASKBITS dev $IFNAME
-    ip route del table all_lans $SUBNET/$MASKBITS dev $IFNAME
+    all_lans_route del $SUBNET/$MASKBITS dev $IFNAME
 
     # del 161/162 port from brlan0 interface when it is teardown
     if [ xbrlan0 = x${IFNAME} ]; then
@@ -539,7 +548,7 @@ sync_tsip () {
         SUBNET=`subnet $NV_TSIP_IP $NV_TSIP_SUBNET`
         ip addr add $NV_TSIP_IP/$MASKBITS broadcast + dev brlan0
         ip route add table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route add table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route add $SUBNET/$MASKBITS dev brlan0
 
         #if [ x != x$NV_TSIP_GATEWAY -a x$EMPTY_IPADDR != x$NV_TSIP_GATEWAY ]; then
             #Override the original gateway
@@ -564,7 +573,7 @@ sync_tsip_asn () {
             SUBNET=`subnet $NV_TSIP_ASN_IP $NV_TSIP_ASN_SUBNET`
             ip addr add $NV_TSIP_ASN_IP/$MASKBITS broadcast + dev brlan0
             ip route add table 14 $SUBNET/$MASKBITS dev brlan0
-            ip route add table all_lans $SUBNET/$MASKBITS dev brlan0
+            all_lans_route add $SUBNET/$MASKBITS dev brlan0
         fi
     done
 }
@@ -589,7 +598,7 @@ resync_tsip () {
         SUBNET=`subnet $NV_TSIP_IP $NV_TSIP_SUBNET`
         ip addr del $NV_TSIP_IP/$MASKBITS broadcast + dev brlan0
         ip route del table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route del table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route del $SUBNET/$MASKBITS dev brlan0
 
         #if [ x != x$NV_TSIP_GATEWAY -a x$EMPTY_IPADDR != x$NV_TSIP_GATEWAY ]; then
             #ip rule del...
@@ -605,7 +614,7 @@ resync_tsip () {
         SUBNET=`subnet $IPV4_ADDR $IPV4_SUBNET`
         ip addr add $IPV4_ADDR/$MASKBITS broadcast + dev brlan0
         ip route add table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route add table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route add $SUBNET/$MASKBITS dev brlan0
 
         #if [ x != x${IPV4_GATEWAY} -a x$EMPTY_IPADDR != x${IPV4_GATEWAY} ]; then
             #ip rule add...
@@ -637,7 +646,7 @@ resync_tsip_asn () {
         SUBNET=`subnet $NV_TSIP_ASN_IP $NV_TSIP_ASN_SUBNET`
         ip addr del $NV_TSIP_ASN_IP/$MASKBITS broadcast + dev brlan0
         ip route del table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route del table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route del $SUBNET/$MASKBITS dev brlan0
     fi
 
     #apply the new additional subnet
@@ -646,7 +655,7 @@ resync_tsip_asn () {
         SUBNET=`subnet $IPV4_ADDR $IPV4_SUBNET`
         ip addr add $IPV4_ADDR/$MASKBITS broadcast + dev brlan0
         ip route add table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route add table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route add $SUBNET/$MASKBITS dev brlan0
     fi
 }
 
@@ -660,7 +669,7 @@ remove_tsip_config () {
         SUBNET=`subnet $NV_TSIP_IP $NV_TSIP_SUBNET`
         ip addr del $NV_TSIP_IP/$MASKBITS broadcast + dev brlan0
         ip route del table 14 $SUBNET/$MASKBITS dev brlan0
-        ip route del table all_lans $SUBNET/$MASKBITS dev brlan0
+        all_lans_route del $SUBNET/$MASKBITS dev brlan0
 
         #if [ x != x$NV_TSIP_GATEWAY -a x$EMPTY_IPADDR != x$NV_TSIP_GATEWAY ]; then
             # Restore defaul gateway of $WAN_IFNAME
@@ -683,7 +692,7 @@ remove_tsip_config () {
             SUBNET=`subnet $NV_TSIP_ASN_IP $NV_TSIP_ASN_SUBNET`
             ip addr del $NV_TSIP_ASN_IP/$MASKBITS broadcast + dev brlan0
             ip route del table 14 $SUBNET/$MASKBITS dev brlan0
-            ip route del table all_lans $SUBNET/$MASKBITS dev brlan0
+            all_lans_route del $SUBNET/$MASKBITS dev brlan0
         fi
     done
 }
