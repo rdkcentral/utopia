@@ -9234,7 +9234,7 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
          if(flag == 1)
          {
             fprintf(fp, "-A prerouting_devices -p tcp -m mac --mac-source %s -j ACCEPT\n",query);
-            fprintf(fp, "-A prerouting_devices -p udp -m mac --mac-source %s -j ACCEPT\n",query);
+            fprintf(fp, "-A prerouting_devices -p udp -m mac --mac-source %s -j RETURN\n",query);
          }
          else
          {
