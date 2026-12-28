@@ -263,7 +263,7 @@ update_ddns_server() {
               fi
 
               if [ "$ddns_service_x" == "dyndns" ]; then
-                  ${UPDATE_UTIL} "${EXTRA_PARAMS}" > "$OUTPUT_FILE" 2>&1
+                  ${UPDATE_UTIL} ${EXTRA_PARAMS} > "$OUTPUT_FILE" 2>&1
                   RET_CODE=$?
 
                   if [ "0" != "$RET_CODE" ]; then
@@ -318,7 +318,7 @@ update_ddns_server() {
                   fi
               else
 
-                   ${UPDATE_UTIL} "${EXTRA_PARAMS}" > $OUTPUT_FILE 2>&1
+                   ${UPDATE_UTIL} ${EXTRA_PARAMS} > $OUTPUT_FILE 2>&1
                    RET_CODE=$?
 
                    if [ "0" != "$RET_CODE" ]; then
