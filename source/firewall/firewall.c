@@ -9234,6 +9234,7 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
          if(flag == 1)
          {
             fprintf(fp, "-A prerouting_devices -p tcp -m mac --mac-source %s -j ACCEPT\n",query);
+            fprintf(fp, "-A prerouting_devices -p udp -m mac --mac-source %s -j ACCEPT\n",query);
          }
          else
          {
@@ -9265,6 +9266,7 @@ static int do_parcon_mgmt_device(FILE *fp, int iptype, FILE *cron_fp)
 		fprintf(fp, "-A LOG_DeviceBlocked_DROP -j prerouting_redirect\n");
 
         fprintf(fp, "-A prerouting_devices -p tcp -j LOG_DeviceBlocked_DROP\n");
+        fprintf(fp, "-A prerouting_devices -p udp -j LOG_DeviceBlocked_DROP\n");
 #endif /* 0 */
       }
    }
