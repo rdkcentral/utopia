@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "util.h"
 #include <utctx/utctx.h>
 #include <utctx/utctx_api.h>
 #include "utapi.h"
@@ -125,14 +126,14 @@ int Utopia_SetDsliteCfg(UtopiaContext *ctx,DsLiteCfg_t *pDsliteCfg)
         return ERR_INVALID_ARGS;
 
     ulIndex = g_IndexMapDslite[DsLiteCfg_tmp.InstanceNumber];
-    Utopia_SetDsliteByIndex(ctx,ulIndex,&DsLiteCfg_tmp);
-    return SUCCESS;
+    return Utopia_SetDsliteByIndex(ctx,ulIndex,&DsLiteCfg_tmp);
 }
 
 int Utopia_AddDsliteEntry(UtopiaContext *ctx, DsLiteCfg_t *pDsliteCfg)
 {
     unsigned long ulIndex = 0;
     unsigned long count = 0;
+    int result = SUCCESS;
     DsLiteCfg_t DsLiteCfg_tmp;
 
     if((NULL == ctx) || (NULL == pDsliteCfg)){
@@ -152,10 +153,30 @@ int Utopia_AddDsliteEntry(UtopiaContext *ctx, DsLiteCfg_t *pDsliteCfg)
     ulIndex = count;
     g_IndexMapDslite[DsLiteCfg_tmp.InstanceNumber] = ulIndex;
     Utopia_SetIndexedInt(ctx, UtopiaValue_Dslite_InsNum, (ulIndex + 1) ,DsLiteCfg_tmp.InstanceNumber);
-    Utopia_SetDsliteByIndex(ctx,ulIndex,&DsLiteCfg_tmp);
-    Utopia_SetNumOfDsliteEntries(ctx,(count + 1));
+    result = Utopia_SetDsliteByIndex(ctx,ulIndex,&DsLiteCfg_tmp);
+    if (result == SUCCESS)
+        Utopia_SetNumOfDsliteEntries(ctx,(count + 1));
 
-    return SUCCESS;
+    return result;
+}
+
+static void dslite_store_by_index(UtopiaContext *ctx, unsigned long ulIndex,
+                                  DsLiteCfg_t *pDsLiteCfg_t)
+{
+#ifdef _DEBUG_
+    ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: ********Entered ****** !!!", __FUNCTION__);
+#endif
+
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Active,(ulIndex + 1),pDsLiteCfg_t->active);
+    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Alias,(ulIndex + 1), pDsLiteCfg_t->alias);
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Mode,(ulIndex + 1),pDsLiteCfg_t->mode);
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Addr_Type,(ulIndex + 1),pDsLiteCfg_t->addr_type);
+    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Addr_Fqdn,(ulIndex + 1), pDsLiteCfg_t->addr_fqdn);
+    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Addr_IPv6,(ulIndex + 1), pDsLiteCfg_t->addr_ipv6);
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Mss_Clamping_Enable,(ulIndex + 1),pDsLiteCfg_t->mss_clamping_enable);
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Tcpmss,(ulIndex + 1),pDsLiteCfg_t->tcpmss);
+    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_IPv6_Frag_Enable,(ulIndex + 1),pDsLiteCfg_t->ipv6_frag_enable);
+    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Tunnel_V4Addr,(ulIndex + 1), pDsLiteCfg_t->tunnel_v4addr);
 }
 
 int Utopia_DelDsliteEntry(UtopiaContext *ctx, unsigned long ulInstanceNumber)
@@ -191,7 +212,7 @@ int Utopia_DelDsliteEntry(UtopiaContext *ctx, unsigned long ulInstanceNumber)
 
           g_IndexMapDslite[dsliteCfg.InstanceNumber] = (ulIndex - 1);
 
-          Utopia_SetDsliteByIndex(ctx,(ulIndex - 1),&dsliteCfg);
+          dslite_store_by_index(ctx,(ulIndex - 1),&dsliteCfg);
         }
         /* Now unset the last index */
         Utopia_UnsetIndexed(ctx,UtopiaValue_Dslite_InsNum,ulIndex);
@@ -280,22 +301,15 @@ int Utopia_GetDsliteByIndex(UtopiaContext *ctx, unsigned long ulIndex, DsLiteCfg
 
 int Utopia_SetDsliteByIndex(UtopiaContext *ctx, unsigned long ulIndex, DsLiteCfg_t *pDsLiteCfg_t)
 {
+    if ((NULL == ctx) ||
+        (NULL == pDsLiteCfg_t) ||
+        memchr(pDsLiteCfg_t->tunnel_v4addr, '\0',
+               sizeof(pDsLiteCfg_t->tunnel_v4addr)) == NULL ||
+        (pDsLiteCfg_t->active &&
+         !IsValidIPv4Addr(pDsLiteCfg_t->tunnel_v4addr)))
+        return ERR_INVALID_ARGS;
 
-#ifdef _DEBUG_
-    ulog_errorf(ULOG_CONFIG, UL_UTAPI, "%s: ********Entered ****** !!!", __FUNCTION__);
-#endif
-
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Active,(ulIndex + 1),pDsLiteCfg_t->active);
-    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Alias,(ulIndex + 1), pDsLiteCfg_t->alias);
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Mode,(ulIndex + 1),pDsLiteCfg_t->mode);
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Addr_Type,(ulIndex + 1),pDsLiteCfg_t->addr_type);
-    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Addr_Fqdn,(ulIndex + 1), pDsLiteCfg_t->addr_fqdn);
-    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Addr_IPv6,(ulIndex + 1), pDsLiteCfg_t->addr_ipv6);
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Mss_Clamping_Enable,(ulIndex + 1),pDsLiteCfg_t->mss_clamping_enable);
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_Tcpmss,(ulIndex + 1),pDsLiteCfg_t->tcpmss);
-    Utopia_SetIndexedInt(ctx,UtopiaValue_Dslite_IPv6_Frag_Enable,(ulIndex + 1),pDsLiteCfg_t->ipv6_frag_enable);
-    Utopia_SetIndexed(ctx,UtopiaValue_Dslite_Tunnel_V4Addr,(ulIndex + 1), pDsLiteCfg_t->tunnel_v4addr);
-
+    dslite_store_by_index(ctx, ulIndex, pDsLiteCfg_t);
     return SUCCESS;
 }
 #endif
