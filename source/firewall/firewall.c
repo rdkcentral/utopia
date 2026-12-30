@@ -656,6 +656,7 @@ static char captivePortalEnabled[50]; //to ccheck captive portal is enabled or n
 static char rfCaptivePortalEnabled[50]; //to check RF captive portal is enabled or not
 #endif
 static char redirectionFlag[50]; //Captive portal mode flag
+static char dmz_active_ip[64]; // IPv4 DMZ host of this run, empty if DMZ is off
 
 static char iptables_pri_level[IPT_PRI_MAX];
 static char lxcBridgeName[20];
@@ -4887,6 +4888,10 @@ static int do_dmz(FILE *nat_fp, FILE *filter_fp)
 
    if ('\0' == tohost[0]) {
       return(0);
+   }
+
+   if (IsValidIPv4Addr(tohost)) {
+      snprintf(dmz_active_ip, sizeof(dmz_active_ip), "%s", tohost);
    }
       
    char dst_str[100];
@@ -15441,6 +15446,26 @@ FIREWALL_DEBUG("exiting firewall service_close()\n");
 }
 
 /*
+ * Name           :  flush_stale_dmz_conntrack
+ * Purpose        :  When the DMZ host is removed or changed, delete the
+ *                   connections that were forwarded to the old host. The new
+ *                   rules no longer DNAT to it, but its existing connections
+ *                   would keep passing through the RELATED,ESTABLISHED rules.
+ *                   The DMZ host of the previous run is kept in sysevent.
+ */
+static void flush_stale_dmz_conntrack(void)
+{
+   char prev_ip[64] = {0};
+
+   sysevent_get(sysevent_fd, sysevent_token, "dmz_prev_dst_ip", prev_ip, sizeof(prev_ip));
+   if ('\0' != prev_ip[0] && 0 != strcmp(prev_ip, dmz_active_ip) && IsValidIPv4Addr(prev_ip)) {
+      FIREWALL_DEBUG("DMZ host %s removed or changed, deleting its forwarded connections\n" COMMA prev_ip);
+      v_secure_system("conntrack -D --reply-src %s", prev_ip);
+   }
+   sysevent_set(sysevent_fd, sysevent_token, "dmz_prev_dst_ip", dmz_active_ip, 0);
+}
+
+/*
  * Name           :  service_start
  * Purpose        :  Start firewall service (including nat & qos)
  * Parameters     :
@@ -15492,6 +15517,8 @@ static int service_start ()
 #endif
    FIREWALL_DEBUG("iptables-restore for ipv4 ends\n");
    FIREWALL_DEBUG("TIMING service_start: ipv4_restore_end\n");
+
+   flush_stale_dmz_conntrack();
 
    //if (!isFirewallEnabled) {
    //   unlink(filename1);
